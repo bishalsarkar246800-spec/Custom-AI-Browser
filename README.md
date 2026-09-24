@@ -1,30 +1,44 @@
-# Custom Local-AI Web Browser (PyQt6 + Ollama + MCP)
+<div align="center">
 
-A fast, privacy-first, Chromium-based desktop web browser written in Python with **PyQt6** and **PyQt6-WebEngine**, paired with a collapsible **Local AI Sidebar (Ollama)**, **MCP (Model Context Protocol)** browser tools, and local **SQLite** persistence.
+<img src="assets/logo.png" width="96" height="96" alt="Custom AI Browser Logo" />
+
+# Custom AI Browser
+
+**Minimalist retro desktop Chromium browser with Local AI (Ollama), MCP tools, encrypted history, and a native macOS `.app` bundle.**
+
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![PyQt6](https://img.shields.io/badge/UI-PyQt6%20%2B%20WebEngine-41CD52?style=flat&logo=qt&logoColor=white)](https://pypi.org/project/PyQt6/)
+[![Ollama](https://img.shields.io/badge/Local%20AI-Ollama-000000?style=flat)](#tech-stack--architecture)
+[![MCP](https://img.shields.io/badge/Protocol-MCP%202.3-8B5CF6?style=flat)](#tech-stack--architecture)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat)](#getting-started--local-setup)
+
+</div>
 
 ---
 
-## Features
+## Overview & Key Features
 
-- **Chromium Tabbed Engine (`PyQt6-WebEngine`):**
-  - Multi-tabbed browsing with `+` New Tab button, closable/movable tabs, favicons, and dynamic truncated titles.
-  - Persistent Chromium profile (`data/browser_profile/`) keeping cookies, logins, and `localStorage` across restarts, with a 100 MB disk cache cap to stay lightweight alongside local LLMs.
-  - Proper handling of `target="_blank"` links & popups (`createWindow`), native file download dialogs with status-bar progress, clean tab memory teardown, and a built-in dark error page on network/DNS failures.
-  - Smart URL bar distinguishing domains/IPs/`localhost` from search queries (DuckDuckGo).
-- **Modern Browser UX (Arc / Zen / Vivaldi / Chrome Inspired):**
-  - **Command Palette (`Cmd/Ctrl+K`):** Keyboard spotlight to search tabs, bookmarks, and execute any browser command.
-  - **Paper Reading Mode (`Cmd/Ctrl+Alt+R`):** Converts cluttered articles into clean Georgia-serif retro parchment.
-  - **Split View (`Cmd/Ctrl+\`) & Vertical Tabs Rail (`Cmd/Ctrl+Shift+S`):** View two pages side-by-side or switch to a collapsible left tab sidebar.
-  - **One-Step Productivity Shortcuts:** Address bar bangs (`!yt`, `!gh`, `!wiki`, `!py`, `!maps`, `!ai` / `@ai`), instant Omnibox calculator & unit converter (`245 * 18`, `10 km to mi`), right-click **Ask AI** & **Open in Split View**, tracker-free link copy (`Cmd/Ctrl+Shift+C`), tab mute (`Cmd/Ctrl+M`), 1-click session restore (`Cmd/Ctrl+Shift+R`), and persistent profile Scratchpad notes (`Cmd/Ctrl+Shift+E`).
-  - **Local Profiles (`Sign In / Sign Up`):** PBKDF2-hashed user profiles isolating cookies, history, and bookmarks per user.
-  - **macOS App Bundle (`Retro Browser.app`):** Double-clickable native bundle with custom retro compass-globe icon (`assets/app_icon.icns`).
-- **Local AI Sidebar (`Ollama` + `QThread`):**
-  - Non-blocking streaming chat powered by local Ollama models (`http://localhost:11434`).
-  - Graceful offline status indicator when Ollama isn't running—never crashes.
-  - **Read Current Page** & **Summarize Tab** buttons extracting active page text for instant Q&A.
-- **MCP Integration (`mcp` Python SDK):**
-  - Standalone stdio MCP server (`mcp_servers/browser_mcp_server.py`) + bridge (`src/mcp_client.py`) exposing `get_current_page_text`, `open_new_tab`, `search_bookmarks`, `search_history`, `summarize_tab`, and `fetch_url_text`.
-  - Supports Ollama tool-calling as well as quick slash commands (`/open`, `/bookmarks`, `/history`, `/read`, `/summarize`).
+**Custom AI Browser** (`Retro Browser`) is a fast, privacy-first desktop web browser built on Python, **PyQt6**, and **PyQt6-WebEngine**, integrating a collapsible **Local AI Sidebar (Ollama)**, **Model Context Protocol (MCP)** browser tools, and encrypted local SQLite persistence.
+
+- **Chromium Tabbed Engine (`PyQt6-WebEngine`):** Multi-tab browsing with favicons, persistent profiles, a lightweight 100 MB disk cache cap, download progress tracking, and QUIC/HTTP3 firewall safeguards (`--disable-quic`).
+- **Modern Productivity UX:**
+  - **Command Palette (`Cmd/Ctrl+K`):** Keyboard spotlight for tabs, bookmarks, and browser actions.
+  - **Paper Reading Mode (`Cmd/Ctrl+Alt+R`):** Converts cluttered web pages into distraction-free Georgia-serif retro parchment.
+  - **Split View (`Cmd/Ctrl+\`) & Vertical Tabs Rail (`Cmd/Ctrl+Shift+S`):** Side-by-side browsing and collapsible tab sidebar.
+  - **Smart Omnibox & Bangs:** Inline math/unit previews, `!ai` / `!yt` search bangs, tracker-stripping clean link copy, and per-profile **Scratchpad** notes.
+- **Local AI Sidebar (Ollama) & MCP Server:** Chat with local LLMs (`http://localhost:11434`) with page-context awareness and exposed MCP browser tools (`mcp_servers/browser_mcp_server.py`).
+- **Encrypted History & Profiles:** Password-protected history unlock (`cryptography`) backed by SQLite, plus one-step macOS `.app` bundle packaging (`Retro Browser.app`).
+
+---
+
+## Tech Stack & Architecture
+
+| Component | Technology |
+| :--- | :--- |
+| **Desktop & Web Engine** | Python, `PyQt6`, `PyQt6-WebEngine`, custom QSS (`assets/style.qss`) |
+| **Local AI & Tools** | Ollama REST API (`httpx`, `requests`), `mcp==2.3.0`, `beautifulsoup4`, `uvicorn` |
+| **Security & Storage** | `cryptography`, `PyJWT`, SQLite3 (`src/database.py`, `src/security.py`) |
+| **Packaging & Testing** | macOS `.app` shell builder (`packaging/build_app.sh`), unit/GUI test suite (`tests/test_browser.py`) |
 
 ---
 
@@ -33,85 +47,71 @@ A fast, privacy-first, Chromium-based desktop web browser written in Python with
 ```text
 Custom-AI-Browser/
 ├── assets/
-│   ├── app_icon.icns              # Multi-resolution macOS application icon
-│   ├── logo.png                   # 1024x1024 rendered retro logo
-│   ├── logo.svg                   # Vector retro compass-globe badge
-│   ├── style.qss                  # Minimalist retro paper & private mode stylesheet
-│   ├── tab_close.svg              # Tab close icon
-│   └── tab_close_hover.svg        # Tab close hover icon
-├── packaging/
-│   ├── Info.plist                 # macOS .app bundle metadata
-│   ├── build_app.sh               # Builds Retro Browser.app
-│   └── generate_icons.py          # Renders SVG logo to PNG & ICNS
-├── Retro Browser.app/             # Double-clickable macOS app bundle
-├── data/                          # Git-ignored local user data
-│   ├── browser.db                 # SQLite history & bookmarks
-│   └── browser_profile/           # Persistent Chromium cookies, storage, cache
+│   ├── app_icon.icns            # macOS application icon
+│   ├── logo.png / logo.svg      # Browser branding assets
+│   └── style.qss                # Retro desktop QSS theme
 ├── mcp_servers/
-│   └── browser_mcp_server.py      # Local stdio MCP server (mcp SDK)
+│   └── browser_mcp_server.py    # Model Context Protocol (MCP) browser tool server
+├── packaging/
+│   ├── Info.plist               # macOS bundle metadata
+│   ├── build_app.sh             # Builds standalone Retro Browser.app
+│   └── generate_icons.py        # Icon asset generator
 ├── src/
-│   ├── __init__.py
-│   ├── main.py                    # Application entry point
-│   ├── browser.py                 # Core multi-tab Chromium engine & main window
-│   ├── ai_sidebar.py              # Collapsible Ollama + MCP sidebar & QThread workers
-│   ├── mcp_client.py              # MCP stdio client & GUI action bridge
-│   ├── database.py                # SQLite persistence layer (with AES history encryption)
-│   ├── panels.py                  # History, Bookmarks, Scratchpad & Security Center dialogs
-│   ├── productivity.py            # Omnibox !bangs, safe calculator, URL cleaner, session & notes
-│   └── security.py                # PrivacyManager, SSRF guard, URL redaction & permissions
-├── requirements.txt               # Pinned dependencies from ./venv
-├── setup_and_launch.sh            # One-click setup and launcher script
-├── README.md
-└── HOW_IT_WORKS.md                # Beginner-friendly walkthrough of every file
+│   ├── main.py                  # Application entry point
+│   ├── browser.py               # Main BrowserWindow, tabs, split view, context menus
+│   ├── ai_sidebar.py            # Local Ollama AI chat sidebar
+│   ├── mcp_client.py            # MCP client integration
+│   ├── productivity.py          # Smart bangs, calculator, URL tracker stripper
+│   ├── panels.py                # Command palette, Scratchpad, history unlock dialogs
+│   ├── database.py              # SQLite persistence layer
+│   ├── security.py              # Encryption & auth helpers
+│   ├── accounts.py              # Profile management
+│   └── icons.py                 # UI icon loader
+├── tests/
+│   └── test_browser.py          # Unit and GUI verification tests
+├── HOW_IT_WORKS.md              # Architecture deep-dive
+├── requirements.txt             # Pinned Python dependencies
+└── setup_and_launch.sh          # One-command venv setup & browser launcher
 ```
 
 ---
 
-## Quick Start
+## Getting Started / Local Setup
 
-### Option 1: One-Click Launcher (macOS / Linux)
+### Quick Launch (Recommended)
+
 ```bash
+git clone https://github.com/bishalsarkar246800-spec/Custom-AI-Browser.git
+cd Custom-AI-Browser
 chmod +x setup_and_launch.sh
 ./setup_and_launch.sh
 ```
 
-### Option 2: Manual Setup inside `./venv`
+`setup_and_launch.sh` automatically creates `./venv`, installs `requirements.txt`, checks for a running local Ollama instance (`http://localhost:11434`), and launches `src/main.py`.
+
+### Manual Setup & Local AI (Optional)
+
 ```bash
+# Start Ollama and pull a local model for the AI sidebar
+ollama serve
+ollama pull llama3.2
+
+# Or launch manually inside a virtual environment
 python3 -m venv venv
-./venv/bin/pip install --upgrade pip
-./venv/bin/pip install -r requirements.txt
-./venv/bin/python src/main.py
+source venv/bin/activate
+pip install -r requirements.txt
+python src/main.py
 ```
 
-### Optional: Enable Local AI Chat with Ollama
-1. Install Ollama from [https://ollama.com](https://ollama.com) (or `brew install ollama`).
-2. Start Ollama and pull a model:
-   ```bash
-   ollama serve
-   ollama pull llama3.2
-   ```
-3. Click the **↻** refresh button at the top of the browser's AI Sidebar.
+### Build macOS App Bundle
+
+```bash
+bash packaging/build_app.sh
+```
 
 ---
 
-## Keyboard Shortcuts
+## Author
 
-| Shortcut | Action |
-|---|---|
-| `Cmd/Ctrl + T` | Open new tab |
-| `Cmd/Ctrl + Shift + N` | Open Private / Incognito tab |
-| `Cmd/Ctrl + W` | Close current tab |
-| `Cmd/Ctrl + R` | Reload or stop page |
-| `Cmd/Ctrl + L` | Focus address bar |
-| `Cmd/Ctrl + D` | Bookmark / unbookmark current page |
-| `Cmd/Ctrl + H` | Open History panel |
-| `Cmd/Ctrl + Shift + B` | Open Bookmarks panel |
-| `Cmd/Ctrl + I` | Toggle Local AI Sidebar |
-| `Cmd/Ctrl + K` | Open Command Palette |
-| `Cmd/Ctrl + Shift + C` | Copy Clean URL (strip tracking parameters) |
-| `Cmd/Ctrl + Shift + M` | Copy active page as Markdown link |
-| `Cmd/Ctrl + Opt + D` | Duplicate active tab |
-| `Cmd/Ctrl + M` | Mute / Unmute active tab audio |
-| `Cmd/Ctrl + Shift + R` | Restore last session tabs |
-| `Cmd/Ctrl + Shift + E` | Open profile Scratchpad notes |
-| `!yt / !gh / !wiki / !ai` | Direct address bar search & AI shortcuts |
+**Bishal Sarkar**  
+GitHub: [@bishalsarkar246800-spec](https://github.com/bishalsarkar246800-spec)
