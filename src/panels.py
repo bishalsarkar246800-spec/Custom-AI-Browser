@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -27,6 +28,7 @@ from PyQt6.QtWidgets import (
 
 from src.accounts import AccountManager
 from src.database import BrowserDatabase
+from src.productivity import NotesStore
 from src.security import PrivacyManager
 
 
@@ -737,3 +739,41 @@ class CommandPalette(QDialog):
         self.accept()
         if callable(cb):
             cb()
+
+
+class ScratchpadDialog(QDialog):
+    """Quick local per-profile notes scratchpad (Cmd/Ctrl+Shift+E)."""
+
+    def __init__(self, notes_store: NotesStore, parent=None) -> None:
+        super().__init__(parent)
+        self.notes_store = notes_store
+        self.setWindowTitle("Quick Scratchpad")
+        self.resize(480, 360)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        header = QLabel("Quick Notes (Saved locally to your profile)")
+        header.setStyleSheet("font-size: 14px; font-weight: 700;")
+        layout.addWidget(header)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setObjectName("AiPromptInput")
+        self.editor.setPlainText(self.notes_store.load())
+        self.editor.setPlaceholderText("Jot down links, code snippets, or quick notes...")
+        layout.addWidget(self.editor, 1)
+
+        row = QHBoxLayout()
+        save_btn = QPushButton("Save & Close")
+        save_btn.setObjectName("PrimaryBtn")
+        save_btn.clicked.connect(self._save_and_close)
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        row.addStretch()
+        row.addWidget(cancel_btn)
+        row.addWidget(save_btn)
+        layout.addLayout(row)
+
+    def _save_and_close(self) -> None:
+        self.notes_store.save(self.editor.toPlainText())
+        self.accept()
