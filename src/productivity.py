@@ -192,3 +192,106 @@ def evaluate_instant_query(raw_text: str) -> str | None:
     return f"= {result:.6f}".rstrip("0").rstrip(".")
 
 
+# ---------------------------------------------------------------------------
+# 3. Clean URL Tracker Stripper
+# ---------------------------------------------------------------------------
+_TRACKING_PARAMS = frozenset(
+    {
+        "fbclid",
+        "gclid",
+        "dclid",
+        "yclid",
+        "mc_cid",
+        "mc_eid",
+        "igshid",
+        "si",
+        "spm",
+        "ref_src",
+        "ref_url",
+        "mkt_tok",
+        "_hsenc",
+        "_hsmi",
+        "vero_id",
+        "oly_anon_id",
+        "oly_enc_id",
+    }
+)
+
+
+def strip_tracking_params(url: str) -> str:
+    """Remove marketing/tracking query parameters while keeping functional parameters intact."""
+    raw = (url or "").strip()
+    if not raw or "://" not in raw:
+        return raw
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw
+    if not parts.query:
+        return raw
+
+    kept = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+
+
+def format_markdown_link(title: str, url: str) -> str:
+    """Format a page title and tracker-free URL as a Markdown link `[Title](clean_url)`."""
+    clean_url = strip_tracking_params(url)
+    clean_title = (title or clean_url or "Link").replace("[", "\\[").replace("]", "\\]").strip()
+    return f"[{clean_title}]({clean_url})"
+
+
+# ---------------------------------------------------------------------------
+# 4. Per-Profile Session Restore & Scratchpad Notes (0600 isolated)
+# ---------------------------------------------------------------------------
+class SessionStore:
+    """Persists open non-private tab URLs for 1-click session restoration."""
+
+    def __init__(self, data_dir: str | Path) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        enforce_private_permissions(self.data_dir, is_dir=True)
+        self.session_file = self.data_dir / "last_session.json"
+
+    def save_urls(self, urls: list[str]) -> None:
+        clean = [u for u in urls if u and u.startswith(("http://", "https://"))]
+        self.session_file.write_text(json.dumps({"urls": clean}, indent=2), encoding="utf-8")
+        enforce_private_permissions(self.session_file, is_dir=False)
+
+    def load_urls(self) -> list[str]:
+        if not self.session_file.exists():
+            return []
+        try:
+            enforce_private_permissions(self.session_file, is_dir=False)
+            data = json.loads(self.session_file.read_text(encoding="utf-8"))
+            urls = data.get("urls", [])
+            return [u for u in urls if isinstance(u, str) and u.startswith(("http://", "https://"))]
+        except Exception:
+            return []
+
+
+class NotesStore:
+    """Local per-profile browser scratchpad persisted with 0600 permissions."""
+
+    def __init__(self, data_dir: str | Path) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        enforce_private_permissions(self.data_dir, is_dir=True)
+        self.notes_file = self.data_dir / "scratchpad.txt"
+
+    def load(self) -> str:
+        if not self.notes_file.exists():
+            return ""
+        try:
+            enforce_private_permissions(self.notes_file, is_dir=False)
+            return self.notes_file.read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    def save(self, text: str) -> None:
+        self.notes_file.write_text(text, encoding="utf-8")
+        enforce_private_permissions(self.notes_file, is_dir=False)
