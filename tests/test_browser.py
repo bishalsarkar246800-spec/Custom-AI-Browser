@@ -29,6 +29,15 @@ from src.browser import (  # noqa: E402
 )
 from src.database import BrowserDatabase  # noqa: E402
 from src.mcp_client import BrowserMCPClient  # noqa: E402
+from src.panels import ScratchpadDialog  # noqa: E402
+from src.productivity import (  # noqa: E402
+    NotesStore,
+    SessionStore,
+    evaluate_instant_query,
+    format_markdown_link,
+    resolve_bang_shortcut,
+    strip_tracking_params,
+)
 from src.security import (  # noqa: E402
     PrivacyManager,
     sanitize_url,
@@ -303,6 +312,61 @@ class TestBrowserWindowGUI(unittest.TestCase):
             self.assertTrue(window.current_view().intended_url.startswith("https://example.org"))
         finally:
             window.close()
+
+
+class TestProductivityShortcuts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_bangs_calculator_and_clean_urls(self) -> None:
+        self.assertEqual(
+            resolve_bang_shortcut("!yt python gui"),
+            ("url", "https://www.youtube.com/results?search_query=python+gui"),
+        )
+        self.assertEqual(resolve_bang_shortcut("!gh"), ("url", "https://github.com"))
+        self.assertEqual(resolve_bang_shortcut("@ai explain closures"), ("ai", "explain closures"))
+        self.assertEqual(
+            parse_smart_input("!wiki Alan Turing").toString(),
+            "https://en.wikipedia.org/w/index.php?search=Alan+Turing",
+        )
+        self.assertEqual(
+            resolve_bang_shortcut("!mdn flex"),
+            ("url", "https://developer.mozilla.org/en-US/search?q=flex"),
+        )
+        self.assertEqual(
+            resolve_bang_shortcut("!tr bonjour"),
+            ("url", "https://translate.google.com/?sl=auto&tl=en&text=bonjour"),
+        )
+
+        self.assertEqual(evaluate_instant_query("245 * 18"), "= 4410")
+        self.assertEqual(evaluate_instant_query("10 km to mi"), "= 6.2137 mi")
+        self.assertEqual(evaluate_instant_query("100 oz to g"), "= 2834.95 g")
+        self.assertEqual(evaluate_instant_query("0 c to f"), "= 32.00 °F")
+        self.assertIsNone(evaluate_instant_query("404"))
+        self.assertIsNone(evaluate_instant_query("__import__('os').system('id')"))
+        self.assertIsNone(evaluate_instant_query("99999 ** 999"))
+
+        dirty = "https://youtu.be/xyz?si=track123&t=42&utm_medium=social&gclid=99"
+        self.assertEqual(strip_tracking_params(dirty), "https://youtu.be/xyz?t=42")
+        self.assertEqual(
+            format_markdown_link("Demo [Video]", dirty),
+            r"[Demo \[Video\]](https://youtu.be/xyz?t=42)",
+        )
+
+    def test_session_store_notes_store_and_scratchpad_dialog(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sess = SessionStore(Path(tmp) / "profile")
+            sess.save_urls(["https://example.com", "javascript:alert(1)", "https://github.com"])
+            self.assertEqual(stat.S_IMODE(sess.session_file.stat().st_mode), 0o600)
+            self.assertEqual(sess.load_urls(), ["https://example.com", "https://github.com"])
+
+            notes = NotesStore(Path(tmp) / "profile")
+            dlg = ScratchpadDialog(notes)
+            dlg.editor.setPlainText("Remember Cmd+K for Command Palette!")
+            dlg._save_and_close()
+            self.assertEqual(stat.S_IMODE(notes.notes_file.stat().st_mode), 0o600)
+            self.assertEqual(notes.load(), "Remember Cmd+K for Command Palette!")
 
 
 if __name__ == "__main__":
