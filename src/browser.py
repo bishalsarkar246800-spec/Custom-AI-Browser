@@ -37,6 +37,7 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
+    QApplication,
     QCompleter,
     QDockWidget,
     QFileDialog,
@@ -89,8 +90,17 @@ from src.panels import (
     CommandPalette,
     DownloadsDialog,
     HistoryDialog,
+    ScratchpadDialog,
     SecurityDialog,
     ensure_history_unlocked,
+)
+from src.productivity import (
+    NotesStore,
+    SessionStore,
+    evaluate_instant_query,
+    format_markdown_link,
+    resolve_bang_shortcut,
+    strip_tracking_params,
 )
 from src.security import (
     enforce_private_permissions,
@@ -108,10 +118,14 @@ _BLOCKED_SCHEMES = ("javascript:", "vbscript:", "data:", "file:")
 
 
 def parse_smart_input(raw_text: str, search_engine: str = "duckduckgo") -> QUrl:
-    """Convert user address bar input into a safe navigable QUrl (URL or search query)."""
+    """Convert user address bar input into a safe navigable QUrl (URL, !bang, or search query)."""
     text = (raw_text or "").strip()
     if not text or text == HOME_URL:
         return QUrl(HOME_URL)
+
+    bang = resolve_bang_shortcut(text)
+    if bang is not None and bang[0] == "url":
+        return QUrl(bang[1])
 
     lower = text.lower()
     if lower.startswith(_BLOCKED_SCHEMES):
