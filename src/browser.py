@@ -828,7 +828,7 @@ class BrowserPage(QWebEnginePage):
 
 
 class BrowserWebView(QWebEngineView):
-    """Custom QWebEngineView supporting new-tab popups, private mode, and error recovery."""
+    """Custom QWebEngineView supporting new-tab popups, smart context actions, private mode, and error recovery."""
 
     def __init__(
         self,
@@ -1223,6 +1223,8 @@ class BrowserWindow(QMainWindow):
         self.account_manager = AccountManager(self.base_dir / "data")
         self.data_dir = self.account_manager.get_active_data_dir()
         self.db = BrowserDatabase(self.data_dir / "browser.db")
+        self.session_store = SessionStore(self.data_dir)
+        self.notes_store = NotesStore(self.data_dir)
 
         self.search_engine = "google"
         self._active_downloads: dict[int, QWebEngineDownloadRequest] = {}
@@ -1808,6 +1810,7 @@ class BrowserWindow(QMainWindow):
         _bind(file_menu, "New Tab", "Ctrl+T", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True))
         _bind(file_menu, "New Private Tab", "Ctrl+Shift+N", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True))
         reopen_act = _bind(file_menu, "Reopen Closed Tab", "Ctrl+Shift+T", self._reopen_closed_tab)
+        _bind(file_menu, "Duplicate Tab", "Ctrl+Alt+D", lambda: self._duplicate_tab(self.tabs.currentIndex()))
         file_menu.addSeparator()
         _bind(file_menu, "Close Tab", "Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))
         _bind(file_menu, "Open Location", "Ctrl+L", self._focus_url_bar)
@@ -1816,6 +1819,8 @@ class BrowserWindow(QMainWindow):
 
         edit_menu = menubar.addMenu("Edit")
         _bind(edit_menu, "Command Palette...", ["Ctrl+K", "Ctrl+Shift+P"], self._open_command_palette)
+        _bind(edit_menu, "Copy Clean Page URL", "Ctrl+Shift+C", self._copy_clean_page_url)
+        _bind(edit_menu, "Copy Page as Markdown Link", "Ctrl+Shift+M", self._copy_markdown_link)
         _bind(edit_menu, "Find in Page...", "Ctrl+F", self._open_find_bar)
         _bind(edit_menu, "Close Find Bar", "Escape", self._close_find_bar)
 
@@ -1825,6 +1830,7 @@ class BrowserWindow(QMainWindow):
         _bind(view_menu, "Toggle Reading Mode", "Ctrl+Alt+R", self._toggle_reading_mode)
         _bind(view_menu, "Toggle Split View", "Ctrl+\\", self._toggle_split_view)
         _bind(view_menu, "Toggle Vertical Tabs", "Ctrl+Shift+S", lambda: self.vertical_tabs_btn.toggle())
+        _bind(view_menu, "Mute / Unmute Tab", "Ctrl+M", self._toggle_mute_tab)
         view_menu.addSeparator()
         _bind(view_menu, "Zoom In", ["Ctrl+=", "Ctrl++"], lambda: self._adjust_zoom(0.1))
         _bind(view_menu, "Zoom Out", "Ctrl+-", lambda: self._adjust_zoom(-0.1))
@@ -1840,6 +1846,7 @@ class BrowserWindow(QMainWindow):
         _bind(history_menu, "Forward", ["Ctrl+]", "Alt+Right"], self._go_forward)
         history_menu.addSeparator()
         _bind(history_menu, "Show Full History", ["Ctrl+Y", "Ctrl+Shift+H"], self._open_history_dialog)
+        _bind(history_menu, "Restore Last Session", "Ctrl+Shift+R", self._restore_last_session)
         history_menu.addAction(reopen_act)
 
         bm_menu = menubar.addMenu("Bookmarks")
@@ -1849,6 +1856,7 @@ class BrowserWindow(QMainWindow):
         win_menu = menubar.addMenu("Window")
         _bind(win_menu, "Downloads", "Ctrl+J", self._open_downloads_dialog)
         _bind(win_menu, "Local AI Assistant", "Ctrl+I", lambda: self.ai_toggle_btn.toggle())
+        _bind(win_menu, "Quick Scratchpad Notes...", "Ctrl+Shift+E", self._open_scratchpad)
         _bind(win_menu, "Privacy & Security Shields...", "Ctrl+,", self._open_security_dialog)
 
         # Tab switching Cmd+1..9
@@ -1917,8 +1925,11 @@ class BrowserWindow(QMainWindow):
 
     def _on_account_switched(self) -> None:
         """Reload isolated database, Chromium profile, and tabs when switching accounts."""
+        self._save_current_session()
         self.data_dir = self.account_manager.get_active_data_dir()
         self.db = BrowserDatabase(self.data_dir / "browser.db")
+        self.session_store = SessionStore(self.data_dir)
+        self.notes_store = NotesStore(self.data_dir)
         self.ai_sidebar.db = self.db
         self.ai_sidebar.mcp_client.db = self.db
         self.ai_sidebar._clear_attached_page()
@@ -2115,6 +2126,16 @@ class BrowserWindow(QMainWindow):
         container.secondary_view.navigate_to(url)
         self._flash_status(f"Opened in Split View: {sanitize_url(url.toString())}", 2500)
 
+    def _ask_ai_prompt(self, prompt: str) -> None:
+        """Open Local AI sidebar and submit a query directly in one step."""
+        clean_prompt = (prompt or "").strip()
+        if not clean_prompt:
+            return
+        self.ai_dock.setVisible(True)
+        self._sync_ai_toggle_button(True)
+        self.ai_sidebar.prompt_input.setPlainText(clean_prompt)
+        self.ai_sidebar.send_prompt()
+
     def _copy_clean_page_url(self, raw_url: str | None = None) -> None:
         """Copy current page URL (or passed URL) with UTM/tracking query params stripped."""
         if not raw_url:
@@ -2147,15 +2168,50 @@ class BrowserWindow(QMainWindow):
             clip.setText(md)
         self._flash_status(f"Copied Markdown link: {md}", 3000)
 
-    def _ask_ai_prompt(self, prompt: str) -> None:
-        """Open Local AI sidebar and submit a query directly in one step."""
-        clean_prompt = (prompt or "").strip()
-        if not clean_prompt:
+    def _toggle_mute_tab(self, idx: int | None = None) -> None:
+        """Toggle audio mute on active or right-clicked tab."""
+        target_idx = self.tabs.currentIndex() if idx is None else idx
+        view = self.tabs.widget(target_idx)
+        if not isinstance(view, BrowserWebView):
             return
-        self.ai_dock.setVisible(True)
-        self._sync_ai_toggle_button(True)
-        self.ai_sidebar.prompt_input.setPlainText(clean_prompt)
-        self.ai_sidebar.send_prompt()
+        muted = not view.page().isAudioMuted()
+        view.page().setAudioMuted(muted)
+        base_title = self._truncate_title(
+            ("Private • " if view.is_private and not (view.title() or "").startswith("Private") else "")
+            + (view.title() or ("Private Tab" if view.is_private else "New Tab"))
+        )
+        self.tabs.setTabText(target_idx, f"[Muted] {base_title}" if muted else base_title)
+        self._flash_status("Muted tab audio" if muted else "Unmuted tab audio", 2000)
+
+    def _open_scratchpad(self) -> None:
+        """Open profile-scoped persistent Scratchpad notes dialog."""
+        dlg = ScratchpadDialog(self.notes_store, self)
+        dlg.exec()
+
+    def _save_current_session(self) -> None:
+        """Persist open non-private HTTP(S) tab URLs for 1-click session restore."""
+        urls: list[str] = []
+        for i in range(self.tabs.count()):
+            container = self.tabs.container_at(i)
+            if container is None:
+                continue
+            v = container.primary_view
+            if v.is_private:
+                continue
+            u = v.intended_url or v.url().toString()
+            if u.startswith(("http://", "https://")):
+                urls.append(u)
+        self.session_store.save_urls(urls)
+
+    def _restore_last_session(self) -> None:
+        """Reopen tabs saved from the previous browser session in one click."""
+        urls = self.session_store.load_urls()
+        if not urls:
+            self._flash_status("No saved session tabs found for this profile.", 2500)
+            return
+        for url in urls:
+            self.add_new_tab(QUrl(url), switch_to=True)
+        self._flash_status(f"Restored {len(urls)} tab(s) from last session.", 3000)
 
     def _toggle_vertical_tabs(self, checked: bool) -> None:
         self.tab_strip.setVisible(not checked)
@@ -2196,16 +2252,23 @@ class BrowserWindow(QMainWindow):
             ("Tab: New Tab (Cmd+T)", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True)),
             ("Tab: New Private Tab (Cmd+Shift+N)", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)),
             ("Tab: Reopen Closed Tab (Cmd+Shift+T)", self._reopen_closed_tab),
+            ("Tab: Duplicate Active Tab (Cmd+Opt+D)", lambda: self._duplicate_tab(self.tabs.currentIndex())),
+            ("Tab: Mute / Unmute Audio (Cmd+M)", self._toggle_mute_tab),
             ("Tab: Close All Private Tabs", self._close_all_private_tabs),
+            ("Session: Restore Last Open Tabs (Cmd+Shift+R)", self._restore_last_session),
             ("View: Toggle Paper Reading Mode", self._toggle_reading_mode),
             ("View: Toggle Split View (Cmd+\\)", self._toggle_split_view),
             ("View: Toggle Vertical Tabs Rail (Cmd+Shift+S)", lambda: self.vertical_tabs_btn.toggle()),
             ("View: Toggle Bookmarks Bar (Cmd+Shift+O)", lambda: self.bookmarks_bar_act.toggle()),
             ("View: Developer Tools (F12)", self._toggle_devtools),
             ("AI: Toggle Local AI Assistant (Cmd+I)", lambda: self.ai_toggle_btn.toggle()),
+            ("AI: Summarize Active Page in 1 Click", lambda: self._ask_ai_prompt("/summarize")),
+            ("Page: Copy Clean URL Without Trackers (Cmd+Shift+C)", self._copy_clean_page_url),
+            ("Page: Copy Markdown Link [Title](url) (Cmd+Shift+M)", self._copy_markdown_link),
             ("Page: Find in Page (Cmd+F)", self._open_find_bar),
             ("Page: Save as PDF (Cmd+P)", self._save_page_as_pdf),
             ("Page: Reset Zoom 100% (Cmd+0)", lambda: self._set_zoom(1.0)),
+            ("Tools: Quick Scratchpad Notes (Cmd+Shift+E)", self._open_scratchpad),
             ("Tools: History (Cmd+Y)", self._open_history_dialog),
             ("Tools: Bookmarks (Cmd+Shift+B)", self._open_bookmarks_dialog),
             ("Tools: Downloads (Cmd+J)", self._open_downloads_dialog),
@@ -2276,6 +2339,12 @@ class BrowserWindow(QMainWindow):
         dup_act.triggered.connect(lambda: self._duplicate_tab(idx))
         rel_act = QAction("Reload Tab", self)
         rel_act.triggered.connect(lambda: self.tabs.widget(idx).reload_current() if isinstance(self.tabs.widget(idx), BrowserWebView) else None)
+        v = self.tabs.widget(idx)
+        mute_label = "Unmute Tab" if (isinstance(v, BrowserWebView) and v.page().isAudioMuted()) else "Mute Tab"
+        mute_act = QAction(mute_label, self)
+        mute_act.triggered.connect(lambda: self._toggle_mute_tab(idx))
+        clean_act = QAction("Copy Clean Tab URL", self)
+        clean_act.triggered.connect(lambda: self._copy_clean_page_url(v.intended_url if isinstance(v, BrowserWebView) else None))
         cls_act = QAction("Close Tab", self)
         cls_act.triggered.connect(lambda: self.close_tab(idx))
         cls_other_act = QAction("Close Other Tabs", self)
@@ -2283,6 +2352,8 @@ class BrowserWindow(QMainWindow):
         menu.addAction(new_act)
         menu.addAction(dup_act)
         menu.addAction(rel_act)
+        menu.addAction(mute_act)
+        menu.addAction(clean_act)
         menu.addSeparator()
         menu.addAction(cls_act)
         menu.addAction(cls_other_act)
@@ -2699,6 +2770,7 @@ class BrowserWindow(QMainWindow):
         if not raw:
             return
 
+        # 1. Handle instant calculator/unit expression or completer pick ("245 * 18 = 4410")
         calc_match = evaluate_instant_query(raw)
         if calc_match:
             result_val = calc_match[2:].strip()
@@ -2714,12 +2786,14 @@ class BrowserWindow(QMainWindow):
                 self._flash_status(f"{raw}  (copied to clipboard)", 4500)
                 return
 
+        # 2. Handle direct AI assistant bangs (!ai / @ai / !ask / !leo)
         bang = resolve_bang_shortcut(raw)
         if bang is not None and bang[0] == "ai":
             self._ask_ai_prompt(bang[1])
             self._update_url_bar_and_controls(self.current_view()) if self.current_view() else None
             return
 
+        # 3. Standard URL / site bang / web search
         view = self.current_view()
         if not view:
             return
@@ -2972,7 +3046,8 @@ class BrowserWindow(QMainWindow):
             pass
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
-        """Cleanly shut down AI threads, clear temporary context, and destroy tabs."""
+        """Persist session URLs, shut down AI threads, clear temporary context, and destroy tabs."""
+        self._save_current_session()
         self.ai_sidebar.shutdown()
         while self.tabs.count() > 0:
             self._destroy_tab_at(0)
