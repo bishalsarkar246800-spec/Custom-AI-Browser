@@ -836,11 +836,19 @@ class BrowserWebView(QWebEngineView):
         create_tab_callback: Callable[[bool], "BrowserWebView"],
         search_engine_getter: Callable[[], str],
         is_private: bool = False,
+        ask_ai_callback: Callable[[str], None] | None = None,
+        split_view_url_callback: Callable[[QUrl], None] | None = None,
+        toggle_reading_mode_callback: Callable[[], None] | None = None,
+        copy_clean_url_callback: Callable[[str], None] | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._create_tab_callback = create_tab_callback
         self._search_engine_getter = search_engine_getter
+        self._ask_ai_callback = ask_ai_callback
+        self._split_view_url_callback = split_view_url_callback
+        self._toggle_reading_mode_callback = toggle_reading_mode_callback
+        self._copy_clean_url_callback = copy_clean_url_callback
         self.is_private = is_private
         self.intended_url: str = HOME_URL
         self._pending_url: str = ""
@@ -887,6 +895,137 @@ class BrowserWebView(QWebEngineView):
     def createWindow(self, window_type: QWebEnginePage.WebWindowType):  # noqa: N802
         """Open target=_blank links and JS popups in a new tab (preserving Private mode)."""
         return self._create_tab_callback(self.is_private)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        """Show a streamlined 1-click webpage context menu (Search, Ask AI, Split View, Clean Link)."""
+        req = self.lastContextMenuRequest()
+        selected = (req.selectedText() if req is not None else self.selectedText() or "").strip()
+        link_url = req.linkUrl() if req is not None else QUrl()
+        has_link = link_url.isValid() and link_url.scheme().lower() in ("http", "https")
+
+        menu = QMenu(self)
+
+        if selected:
+            preview = selected if len(selected) <= 28 else selected[:27] + "…"
+            engine = self._search_engine_getter()
+            engine_name = "Google" if engine == "google" else "DuckDuckGo"
+            search_act = QAction(f'Search {engine_name} for "{preview}"', self)
+            search_base = (
+                "https://www.google.com/search?q="
+                if engine == "google"
+                else "https://duckduckgo.com/?q="
+            )
+            search_act.triggered.connect(
+                lambda _c=False, q=selected, base=search_base: self._open_url_in_new_tab(
+                    QUrl(f"{base}{quote_plus(q)}"), self.is_private
+                )
+            )
+            menu.addAction(search_act)
+
+            if self._ask_ai_callback is not None:
+                explain_act = QAction("Ask AI: Explain Selection", self)
+                explain_act.triggered.connect(
+                    lambda _c=False, q=selected: self._ask_ai_callback(
+                        f"Explain this clearly and concisely:\n\n{q[:3000]}"
+                    )
+                )
+                summarize_act = QAction("Ask AI: Summarize Selection", self)
+                summarize_act.triggered.connect(
+                    lambda _c=False, q=selected: self._ask_ai_callback(
+                        f"Summarize the key points in bullets:\n\n{q[:3000]}"
+                    )
+                )
+                translate_act = QAction("Ask AI: Translate to English", self)
+                translate_act.triggered.connect(
+                    lambda _c=False, q=selected: self._ask_ai_callback(
+                        f"Translate this naturally into English:\n\n{q[:3000]}"
+                    )
+                )
+                menu.addAction(explain_act)
+                menu.addAction(summarize_act)
+                menu.addAction(translate_act)
+
+            copy_sel_act = QAction("Copy Selected Text", self)
+            copy_sel_act.triggered.connect(
+                lambda: self.page().triggerAction(QWebEnginePage.WebAction.Copy)
+            )
+            menu.addAction(copy_sel_act)
+            menu.addSeparator()
+
+        if has_link:
+            open_tab_act = QAction("Open Link in New Tab", self)
+            open_tab_act.triggered.connect(
+                lambda _c=False, u=link_url: self._open_url_in_new_tab(u, self.is_private)
+            )
+            menu.addAction(open_tab_act)
+
+            if self._split_view_url_callback is not None:
+                split_act = QAction("Open Link in Split View", self)
+                split_act.triggered.connect(
+                    lambda _c=False, u=link_url: self._split_view_url_callback(u)
+                )
+                menu.addAction(split_act)
+
+            priv_act = QAction("Open Link in Private Tab", self)
+            priv_act.triggered.connect(
+                lambda _c=False, u=link_url: self._open_url_in_new_tab(u, True)
+            )
+            menu.addAction(priv_act)
+
+            copy_link_act = QAction("Copy Clean Link (Strip Trackers)", self)
+            copy_link_act.triggered.connect(
+                lambda _c=False, u=link_url.toString(): (
+                    self._copy_clean_url_callback(u)
+                    if self._copy_clean_url_callback is not None
+                    else QApplication.clipboard().setText(strip_tracking_params(u))
+                )
+            )
+            menu.addAction(copy_link_act)
+            menu.addSeparator()
+
+        back_act = QAction("Back", self)
+        back_act.setEnabled(self.history().canGoBack())
+        back_act.triggered.connect(self.back)
+        fwd_act = QAction("Forward", self)
+        fwd_act.setEnabled(self.history().canGoForward())
+        fwd_act.triggered.connect(self.forward)
+        rel_act = QAction("Reload Page", self)
+        rel_act.triggered.connect(self.reload_current)
+        menu.addAction(back_act)
+        menu.addAction(fwd_act)
+        menu.addAction(rel_act)
+
+        if self._toggle_reading_mode_callback is not None or self._copy_clean_url_callback is not None:
+            menu.addSeparator()
+        if self._copy_clean_url_callback is not None and self.intended_url not in ("", HOME_URL):
+            copy_page_act = QAction("Copy Clean Page URL", self)
+            copy_page_act.triggered.connect(
+                lambda _c=False, u=self.intended_url: self._copy_clean_url_callback(u)
+            )
+            copy_md_act = QAction("Copy Page as Markdown Link", self)
+            copy_md_act.triggered.connect(
+                lambda _c=False, t=self.title(), u=self.intended_url: QApplication.clipboard().setText(
+                    format_markdown_link(t, u)
+                )
+            )
+            menu.addAction(copy_page_act)
+            menu.addAction(copy_md_act)
+        if self._toggle_reading_mode_callback is not None and self.intended_url not in ("", HOME_URL):
+            reader_act = QAction("Toggle Paper Reading Mode", self)
+            reader_act.triggered.connect(self._toggle_reading_mode_callback)
+            menu.addAction(reader_act)
+
+        inspect_act = QAction("Inspect Element", self)
+        inspect_act.triggered.connect(
+            lambda: self.page().triggerAction(QWebEnginePage.WebAction.InspectElement)
+        )
+        menu.addSeparator()
+        menu.addAction(inspect_act)
+        menu.exec(event.globalPos())
+
+    def _open_url_in_new_tab(self, url: QUrl, is_private: bool) -> None:
+        tab = self._create_tab_callback(is_private)
+        tab.navigate_to(url)
 
 
 class SplitTabContainer(QSplitter):
@@ -1962,6 +2101,52 @@ class BrowserWindow(QMainWindow):
         sec_view.navigate_to(QUrl(HOME_URL))
         self._flash_status("Opened Split View (click Split again to close)", 2500)
 
+    def _open_url_in_split_view(self, url: QUrl) -> None:
+        """Open a URL directly in the side-by-side Split View pane of the active tab."""
+        idx = self.tabs.currentIndex()
+        container = self.tabs.container_at(idx)
+        if container is None:
+            return
+        if container.secondary_view is None:
+            is_priv = container.primary_view.is_private
+            prof = self.private_profile if is_priv else self.profile
+            sec_view = self._create_configured_view(prof, is_private=is_priv, parent=container)
+            container.set_secondary(sec_view)
+        container.secondary_view.navigate_to(url)
+        self._flash_status(f"Opened in Split View: {sanitize_url(url.toString())}", 2500)
+
+    def _copy_clean_page_url(self, raw_url: str | None = None) -> None:
+        """Copy current page URL (or passed URL) with UTM/tracking query params stripped."""
+        if not raw_url:
+            view = self.current_view()
+            if not view:
+                return
+            raw_url = view.url().toString() or view.intended_url
+        if not raw_url or raw_url == HOME_URL or raw_url.startswith("data:"):
+            self._flash_status("No web URL to copy on Start Page.", 2000)
+            return
+        cleaned = strip_tracking_params(raw_url)
+        if clip := QApplication.clipboard():
+            clip.setText(cleaned)
+        if cleaned != raw_url:
+            self._flash_status("Copied clean link (tracking parameters removed).", 3000)
+        else:
+            self._flash_status(f"Copied URL: {sanitize_url(cleaned)}", 2500)
+
+    def _copy_markdown_link(self) -> None:
+        """Copy active page title and tracker-free URL formatted as `[Title](url)`."""
+        view = self.current_view()
+        if not view:
+            return
+        raw_url = view.url().toString() or view.intended_url
+        if not raw_url or raw_url == HOME_URL or raw_url.startswith("data:"):
+            self._flash_status("No web URL to copy on Start Page.", 2000)
+            return
+        md = format_markdown_link(view.title() or raw_url, raw_url)
+        if clip := QApplication.clipboard():
+            clip.setText(md)
+        self._flash_status(f"Copied Markdown link: {md}", 3000)
+
     def _ask_ai_prompt(self, prompt: str) -> None:
         """Open Local AI sidebar and submit a query directly in one step."""
         clean_prompt = (prompt or "").strip()
@@ -2166,6 +2351,10 @@ class BrowserWindow(QMainWindow):
             create_tab_callback=lambda priv: self.add_new_tab(None, switch_to=True, is_private=priv),
             search_engine_getter=lambda: self.search_engine,
             is_private=is_private,
+            ask_ai_callback=self._ask_ai_prompt,
+            split_view_url_callback=self._open_url_in_split_view,
+            toggle_reading_mode_callback=self._toggle_reading_mode,
+            copy_clean_url_callback=self._copy_clean_page_url,
             parent=parent or self.tabs,
         )
         view.page().certificateError.connect(
