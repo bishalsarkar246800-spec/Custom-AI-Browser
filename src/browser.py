@@ -1878,9 +1878,14 @@ class BrowserWindow(QMainWindow):
             self.omnibox_zoom_btn.setText(f"{pct}%")
             self.omnibox_zoom_btn.show()
 
-    def _refresh_omnibox_suggestions(self, _text: str) -> None:
+    def _refresh_omnibox_suggestions(self, text: str) -> None:
         items: list[str] = []
         seen: set[str] = set()
+        calc = evaluate_instant_query(text)
+        if calc:
+            suggestion = f"{text.strip()} {calc}"
+            items.append(suggestion)
+            seen.add(suggestion)
         for bm in self.db.get_bookmarks(limit=50):
             u = bm["url"]
             if u not in seen:
@@ -1956,6 +1961,16 @@ class BrowserWindow(QMainWindow):
         container.set_secondary(sec_view)
         sec_view.navigate_to(QUrl(HOME_URL))
         self._flash_status("Opened Split View (click Split again to close)", 2500)
+
+    def _ask_ai_prompt(self, prompt: str) -> None:
+        """Open Local AI sidebar and submit a query directly in one step."""
+        clean_prompt = (prompt or "").strip()
+        if not clean_prompt:
+            return
+        self.ai_dock.setVisible(True)
+        self._sync_ai_toggle_button(True)
+        self.ai_sidebar.prompt_input.setPlainText(clean_prompt)
+        self.ai_sidebar.send_prompt()
 
     def _toggle_vertical_tabs(self, checked: bool) -> None:
         self.tab_strip.setVisible(not checked)
@@ -2491,10 +2506,35 @@ class BrowserWindow(QMainWindow):
     # Navigation & Toolbar Actions
     # ------------------------------------------------------------------
     def _navigate_from_url_bar(self) -> None:
+        raw = self.url_bar.text().strip()
+        if not raw:
+            return
+
+        calc_match = evaluate_instant_query(raw)
+        if calc_match:
+            result_val = calc_match[2:].strip()
+            if clip := QApplication.clipboard():
+                clip.setText(result_val)
+            self._flash_status(f"{raw} {calc_match}  (copied to clipboard)", 4500)
+            return
+        if " = " in raw:
+            lhs, rhs = raw.rsplit(" = ", 1)
+            if evaluate_instant_query(lhs) == f"= {rhs.strip()}":
+                if clip := QApplication.clipboard():
+                    clip.setText(rhs.strip())
+                self._flash_status(f"{raw}  (copied to clipboard)", 4500)
+                return
+
+        bang = resolve_bang_shortcut(raw)
+        if bang is not None and bang[0] == "ai":
+            self._ask_ai_prompt(bang[1])
+            self._update_url_bar_and_controls(self.current_view()) if self.current_view() else None
+            return
+
         view = self.current_view()
         if not view:
             return
-        target = parse_smart_input(self.url_bar.text(), self.search_engine)
+        target = parse_smart_input(raw, self.search_engine)
         view.navigate_to(target)
 
     def _go_back(self) -> None:
