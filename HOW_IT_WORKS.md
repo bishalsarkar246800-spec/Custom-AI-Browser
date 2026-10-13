@@ -46,7 +46,14 @@ Handles privacy, encryption, and attack prevention:
 - **SSRF & XSS Guards:** Blocks private/loopback/metadata IPs (`127.0.0.1`, `169.254.169.254`) in MCP fetches, blocks `javascript:`/`file://` navigations, disables website clipboard access, and asks your permission before an autonomous AI tool call opens or fetches a URL.
 
 ### `src/panels.py`
-Contains `HistoryDialog`, `BookmarksDialog`, and `SecurityDialog`—clean dark-themed dialogs for managing history, bookmarks, passcode encryption, and one-click data wiping.
+Contains `HistoryDialog`, `BookmarksDialog`, `SecurityDialog`, `AccountDialog`, `CommandPalette`, and `ScratchpadDialog`—clean dialogs for managing history, bookmarks, local user profiles, command search, quick notes, and passcode encryption.
+
+### `src/productivity.py`
+Powers 1-step workflows without altering toolbar chrome:
+- **Address Bar Bangs (`resolve_bang_shortcut`):** `!yt`, `!gh`, `!wiki`, `!py`, `!maps`, `!reddit`, `!so` jump directly to site searches, while `!ai` / `@ai` sends questions straight to the Local AI Sidebar.
+- **Omnibox Calculator & Units (`evaluate_instant_query`):** Uses Python AST parsing (zero `eval()`) so expressions like `245 * 18` or `10 km to mi` evaluate inline and copy to clipboard on Enter.
+- **Tracker Stripper (`strip_tracking_params`):** Removes `utm_*`, `fbclid`, `gclid`, `si`, `igshid`, and similar parameters before copying URLs (`Cmd/Ctrl+Shift+C`).
+- **`SessionStore` & `NotesStore`:** Saves open non-private session URLs (`last_session.json`) and quick scratchpad notes (`scratchpad.txt`) per user profile with strict `0600` file permissions.
 
 ### `src/ai_sidebar.py`
 The collapsible right-hand **Local AI & MCP Assistant** (`QDockWidget`):
