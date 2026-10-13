@@ -15,6 +15,7 @@ A fast, privacy-first, Chromium-based desktop web browser written in Python with
   - **Command Palette (`Cmd/Ctrl+K`):** Keyboard spotlight to search tabs, bookmarks, and execute any browser command.
   - **Paper Reading Mode (`Cmd/Ctrl+Alt+R`):** Converts cluttered articles into clean Georgia-serif retro parchment.
   - **Split View (`Cmd/Ctrl+\`) & Vertical Tabs Rail (`Cmd/Ctrl+Shift+S`):** View two pages side-by-side or switch to a collapsible left tab sidebar.
+  - **One-Step Productivity Shortcuts:** Address bar bangs (`!yt`, `!gh`, `!wiki`, `!py`, `!maps`, `!ai` / `@ai`), instant Omnibox calculator & unit converter (`245 * 18`, `10 km to mi`), right-click **Ask AI** & **Open in Split View**, tracker-free link copy (`Cmd/Ctrl+Shift+C`), tab mute (`Cmd/Ctrl+M`), 1-click session restore (`Cmd/Ctrl+Shift+R`), and persistent profile Scratchpad notes (`Cmd/Ctrl+Shift+E`).
   - **Local Profiles (`Sign In / Sign Up`):** PBKDF2-hashed user profiles isolating cookies, history, and bookmarks per user.
   - **macOS App Bundle (`Retro Browser.app`):** Double-clickable native bundle with custom retro compass-globe icon (`assets/app_icon.icns`).
 - **Local AI Sidebar (`Ollama` + `QThread`):**
@@ -55,7 +56,8 @@ Custom-AI-Browser/
 │   ├── ai_sidebar.py              # Collapsible Ollama + MCP sidebar & QThread workers
 │   ├── mcp_client.py              # MCP stdio client & GUI action bridge
 │   ├── database.py                # SQLite persistence layer (with AES history encryption)
-│   ├── panels.py                  # History, Bookmarks & Security Center dialogs
+│   ├── panels.py                  # History, Bookmarks, Scratchpad & Security Center dialogs
+│   ├── productivity.py            # Omnibox !bangs, safe calculator, URL cleaner, session & notes
 │   └── security.py                # PrivacyManager, SSRF guard, URL redaction & permissions
 ├── requirements.txt               # Pinned dependencies from ./venv
 ├── setup_and_launch.sh            # One-click setup and launcher script
@@ -105,3 +107,11 @@ python3 -m venv venv
 | `Cmd/Ctrl + H` | Open History panel |
 | `Cmd/Ctrl + Shift + B` | Open Bookmarks panel |
 | `Cmd/Ctrl + I` | Toggle Local AI Sidebar |
+| `Cmd/Ctrl + K` | Open Command Palette |
+| `Cmd/Ctrl + Shift + C` | Copy Clean URL (strip tracking parameters) |
+| `Cmd/Ctrl + Shift + M` | Copy active page as Markdown link |
+| `Cmd/Ctrl + Opt + D` | Duplicate active tab |
+| `Cmd/Ctrl + M` | Mute / Unmute active tab audio |
+| `Cmd/Ctrl + Shift + R` | Restore last session tabs |
+| `Cmd/Ctrl + Shift + E` | Open profile Scratchpad notes |
+| `!yt / !gh / !wiki / !ai` | Direct address bar search & AI shortcuts |
