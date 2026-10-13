@@ -310,6 +310,27 @@ class TestBrowserWindowGUI(unittest.TestCase):
             QTimer.singleShot(150, loop.quit)
             loop.exec()
             self.assertTrue(window.current_view().intended_url.startswith("https://example.org"))
+
+            # Test Omnibox instant math suggestion, tab mute, clean URL copy, and session store
+            window._refresh_omnibox_suggestions("245 * 18")
+            self.assertEqual(window._completer_model.stringList()[0], "245 * 18 = 4410")
+
+            window._copy_clean_page_url("https://example.com/watch?v=abc123&utm_source=x&fbclid=y")
+            self.assertEqual(QApplication.clipboard().text(), "https://example.com/watch?v=abc123")
+
+            cur_idx = window.tabs.currentIndex()
+            cur_view = window.current_view()
+            self.assertFalse(cur_view.page().isAudioMuted())
+            window._toggle_mute_tab(cur_idx)
+            self.assertTrue(cur_view.page().isAudioMuted())
+            self.assertIn("[Muted]", window.tab_bar.tabText(cur_idx))
+            window._toggle_mute_tab(cur_idx)
+            self.assertFalse(cur_view.page().isAudioMuted())
+
+            window.session_store.save_urls(["https://example.com", "https://github.com"])
+            before_count = window.tabs.count()
+            window._restore_last_session()
+            self.assertEqual(window.tabs.count(), before_count + 2)
         finally:
             window.close()
 
