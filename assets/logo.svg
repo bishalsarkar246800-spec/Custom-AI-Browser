@@ -1,4 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="globeClip">
+      <circle cx="250" cy="250" r="130"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer rounded badge with offset retro print shadow -->
+  <rect x="44" y="44" width="436" height="436" rx="104" fill="#2B2825"/>
   <rect x="32" y="32" width="436" height="436" rx="104" fill="#EFE8D8" stroke="#2B2825" stroke-width="16"/>
-  <circle cx="250" cy="250" r="132" fill="#7AA7A1" stroke="#2B2825" stroke-width="14"/>
+
+  <!-- Subtle vintage inner frame -->
+  <rect x="64" y="64" width="372" height="372" rx="76" fill="#FAF6EC" stroke="#C6BCA6" stroke-width="6"/>
+
+  <!-- Sage-teal globe fill + offset drop shadow -->
+  <circle cx="258" cy="258" r="132" fill="#2B2825"/>
+  <circle cx="250" cy="250" r="132" fill="#7AA7A1"/>
+
+  <!-- Globe grid lines clipped cleanly inside the globe -->
+  <g clip-path="url(#globeClip)">
+    <ellipse cx="250" cy="250" rx="64" ry="132" fill="none" stroke="#EFE8D8" stroke-width="9"/>
+    <line x1="116" y1="250" x2="384" y2="250" stroke="#EFE8D8" stroke-width="9"/>
+    <path d="M126 184 Q250 212 374 184" fill="none" stroke="#EFE8D8" stroke-width="8"/>
+    <path d="M126 316 Q250 288 374 316" fill="none" stroke="#EFE8D8" stroke-width="8"/>
+  </g>
+
+  <!-- Crisp outer ink ring over clipped grid lines -->
+  <circle cx="250" cy="250" r="132" fill="none" stroke="#2B2825" stroke-width="14"/>
+
+  <!-- Terracotta & cream retro compass needle (tilted 25 deg for classic browser feel) -->
+  <g transform="rotate(25 250 250)">
+    <polygon points="250,126 282,250 250,236 218,250" fill="#C9533B" stroke="#2B2825" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="250,374 282,250 250,264 218,250" fill="#FAF6EC" stroke="#2B2825" stroke-width="10" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Center rivet -->
+  <circle cx="250" cy="250" r="20" fill="#EFE8D8" stroke="#2B2825" stroke-width="10"/>
+  <circle cx="250" cy="250" r="7" fill="#C9533B"/>
 </svg>
