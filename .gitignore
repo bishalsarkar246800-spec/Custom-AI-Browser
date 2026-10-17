@@ -1,0 +1,27 @@
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Local browser persistence & personal browsing data (never commit!)
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Local agent tools & downloaded helpers
+.agent_tools/
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# macOS / IDE files
+.DS_Store
+.vscode/
+.idea/
+*.log
