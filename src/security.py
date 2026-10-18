@@ -235,3 +235,36 @@ class PrivacyManager:
             expected = base64.b64decode(self._config["verifier"])
         except Exception:
             return False
+
+        verifier, enc_key = self._derive_keys(passcode, salt)
+        if hmac.compare_digest(verifier, expected):
+            self._fernet = Fernet(enc_key)
+            return True
+        return False
+
+    def lock(self) -> None:
+        """Clear in-memory decryption key so history cannot be viewed without passcode."""
+        self._fernet = None
+
+    def encrypt_text(self, plaintext: str) -> str:
+        """Encrypt a string with Fernet when passcode mode is enabled and unlocked."""
+        if not self.is_enabled:
+            return plaintext
+        if self._fernet is None:
+            raise PermissionError("Privacy lock is active; cannot encrypt without unlocking.")
+        if plaintext.startswith(_ENC_PREFIX):
+            return plaintext
+        token = self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+        return f"{_ENC_PREFIX}{token}"
+
+    def decrypt_text(self, value: str) -> str:
+        """Decrypt a stored string; returns masked placeholder if locked or invalid."""
+        if not value.startswith(_ENC_PREFIX):
+            return value
+        if self._fernet is None:
+            return "[Locked]"
+        token = value[len(_ENC_PREFIX) :]
+        try:
+            return self._fernet.decrypt(token.encode("ascii")).decode("utf-8")
+        except InvalidToken:
+            return "[Encrypted / Wrong Key]"
