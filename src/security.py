@@ -192,3 +192,46 @@ class PrivacyManager:
             dklen=64,
         )
         verifier = raw[:32]
+        enc_key = base64.urlsafe_b64encode(raw[32:])
+        return verifier, enc_key
+
+    def set_passcode(self, passcode: str, lock_on_startup: bool = False) -> None:
+        """Enable or update the privacy passcode and keep cipher unlocked in RAM."""
+        if len(passcode) < 4:
+            raise ValueError("Passcode must be at least 4 characters.")
+        salt = secrets.token_bytes(16)
+        verifier, enc_key = self._derive_keys(passcode, salt)
+        self._config = {
+            "enabled": True,
+            "lock_on_startup": bool(lock_on_startup),
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "verifier": base64.b64encode(verifier).decode("ascii"),
+        }
+        self._save_config()
+        self._fernet = Fernet(enc_key)
+
+    def set_lock_on_startup(self, enabled: bool) -> None:
+        if self.is_enabled:
+            self._config["lock_on_startup"] = bool(enabled)
+            self._save_config()
+
+    def disable_passcode(self) -> None:
+        """Disable passcode protection."""
+        self._config = {
+            "enabled": False,
+            "lock_on_startup": False,
+            "salt": "",
+            "verifier": "",
+        }
+        self._save_config()
+        self._fernet = None
+
+    def verify_and_unlock(self, passcode: str) -> bool:
+        """Verify passcode using constant-time comparison and derive RAM cipher."""
+        if not self.is_enabled:
+            return True
+        try:
+            salt = base64.b64decode(self._config["salt"])
+            expected = base64.b64decode(self._config["verifier"])
+        except Exception:
+            return False
