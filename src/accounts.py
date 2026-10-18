@@ -98,3 +98,43 @@ class AccountManager:
         for existing in self._store["users"].values():
             if existing.get("email", "").lower() == clean_email:
                 raise ValueError("An account with this email already exists.")
+
+        user_id = "u_" + secrets.token_hex(6)
+        salt = secrets.token_bytes(16)
+        pwd_hash = self._hash_password(password, salt)
+
+        self._store["users"][user_id] = {
+            "name": clean_name,
+            "email": clean_email,
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "password_hash": pwd_hash,
+        }
+        self._store["active_user_id"] = user_id
+        self._save()
+        # Ensure isolated profile dir exists with 0700
+        self.get_active_data_dir()
+        return self.get_active_user()  # type: ignore[return-value]
+
+    def sign_in(self, email: str, password: str) -> dict[str, Any]:
+        """Authenticate an existing local account and switch to its isolated profile."""
+        clean_email = (email or "").strip().lower()
+        for uid, record in self._store.get("users", {}).items():
+            if record.get("email", "").lower() == clean_email:
+                try:
+                    salt = base64.b64decode(record["salt"])
+                    expected = base64.b64decode(record["password_hash"])
+                    actual = base64.b64decode(self._hash_password(password, salt))
+                except Exception as exc:
+                    raise ValueError("Corrupted account credentials.") from exc
+                if hmac.compare_digest(actual, expected):
+                    self._store["active_user_id"] = uid
+                    self._save()
+                    self.get_active_data_dir()
+                    return self.get_active_user()  # type: ignore[return-value]
+                raise ValueError("Incorrect password.")
+        raise ValueError("No account found with that email.")
+
+    def sign_out(self) -> None:
+        """Sign out back to unauthenticated default/guest profile."""
+        self._store["active_user_id"] = None
+        self._save()
