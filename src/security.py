@@ -89,3 +89,52 @@ def sanitize_url(url: str) -> str:
 
 
 def is_safe_http_url(url: str) -> bool:
+    """Return True only for http:// or https:// URLs."""
+    try:
+        parts = urlsplit((url or "").strip())
+        return parts.scheme.lower() in ("http", "https") and bool(parts.netloc)
+    except ValueError:
+        return False
+
+
+def validate_public_fetch_url(url: str) -> tuple[bool, str]:
+    """Validate that a URL is public HTTP/HTTPS and does not resolve to private/local IPs (SSRF guard)."""
+    target = (url or "").strip()
+    if not is_safe_http_url(target):
+        return False, "Only public http:// or https:// URLs with a valid host are allowed."
+
+    parts = urlsplit(target)
+    hostname = parts.hostname
+    if not hostname:
+        return False, "Missing hostname."
+
+    if hostname.lower() in ("localhost", "localhost.localdomain") or hostname.lower().endswith(".local"):
+        return False, "Blocked local/internal hostname."
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        return False, f"DNS resolution failed: {exc}"
+
+    for info in addr_infos:
+        ip_str = info[4][0].split("%", 1)[0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False, f"Invalid resolved IP: {ip_str}"
+
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            return False, f"Blocked non-public IP address ({ip_str})."
+
+    return True, target
+
+
+def is_local_ollama_url(url: str) -> bool:
+    """Verify Ollama endpoint is strictly local loopback so AI data never leaves the machine."""
