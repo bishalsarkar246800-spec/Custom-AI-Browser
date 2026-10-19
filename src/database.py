@@ -167,3 +167,97 @@ class BrowserDatabase:
             return [dict(row) for row in rows]
 
         # Encrypted mode: fetch rows, decrypt in memory, filter safely
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, title, url, visited_at
+                FROM history
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (max(limit, 1000) if q else limit,),
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            dec_title = self.privacy.decrypt_text(row["title"])
+            dec_url = self.privacy.decrypt_text(row["url"])
+            if q and (q not in dec_title.lower() and q not in dec_url.lower()):
+                continue
+            results.append(
+                {
+                    "id": row["id"],
+                    "title": dec_title,
+                    "url": dec_url,
+                    "visited_at": row["visited_at"],
+                }
+            )
+            if len(results) >= limit:
+                break
+        return results
+
+    def migrate_history_encryption(self) -> None:
+        """Encrypt any plaintext history rows after enabling/changing a passcode."""
+        if not self.privacy.is_enabled or not self.privacy.is_unlocked:
+            return
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, title, url FROM history").fetchall()
+            for row in rows:
+                enc_title = self.privacy.encrypt_text(row["title"])
+                enc_url = self.privacy.encrypt_text(row["url"])
+                if enc_title != row["title"] or enc_url != row["url"]:
+                    conn.execute(
+                        "UPDATE history SET title = ?, url = ? WHERE id = ?",
+                        (enc_title, enc_url, row["id"]),
+                    )
+
+    def reencrypt_history(self, old_privacy: PrivacyManager) -> None:
+        """Decrypt with old key and re-encrypt with current key during passcode change."""
+        if not self.privacy.is_enabled or not self.privacy.is_unlocked:
+            return
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, title, url FROM history").fetchall()
+            for row in rows:
+                plain_title = old_privacy.decrypt_text(row["title"])
+                plain_url = old_privacy.decrypt_text(row["url"])
+                enc_title = self.privacy.encrypt_text(plain_title)
+                enc_url = self.privacy.encrypt_text(plain_url)
+                conn.execute(
+                    "UPDATE history SET title = ?, url = ? WHERE id = ?",
+                    (enc_title, enc_url, row["id"]),
+                )
+
+    def decrypt_all_history_in_place(self, active_privacy: PrivacyManager) -> None:
+        """Decrypt all history rows when passcode protection is intentionally disabled."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, title, url FROM history").fetchall()
+            for row in rows:
+                plain_title = active_privacy.decrypt_text(row["title"])
+                plain_url = active_privacy.decrypt_text(row["url"])
+                conn.execute(
+                    "UPDATE history SET title = ?, url = ? WHERE id = ?",
+                    (plain_title, plain_url, row["id"]),
+                )
+
+    def delete_history_item(self, entry_id: int) -> bool:
+        """Delete a single history entry by ID."""
+        if self.privacy.is_enabled and not self.privacy.is_unlocked:
+            raise PermissionError("History is locked.")
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM history WHERE id = ?", (entry_id,))
+            return cursor.rowcount > 0
+
+    def clear_history(self) -> int:
+        """Delete all browsing history entries."""
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM history")
+            return cursor.rowcount
+
+    # ------------------------------------------------------------------
+    # Bookmark Operations
+    # ------------------------------------------------------------------
+    def add_bookmark(self, title: str, url: str) -> bool:
+        """Add or update a sanitized bookmark for the given URL."""
+        raw_url = (url or "").strip()
+        if not raw_url or raw_url.startswith(("about:", "data:", "custom://", "javascript:")):
+            return False
