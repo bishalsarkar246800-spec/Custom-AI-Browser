@@ -82,3 +82,88 @@ class BrowserDatabase:
 
     # ------------------------------------------------------------------
     # History Operations (Privacy-Aware & Optionally Encrypted)
+    # ------------------------------------------------------------------
+    def add_history(self, title: str, url: str) -> int | None:
+        """Log a visited page into history. Sanitizes credentials and encrypts if passcode is active."""
+        raw_url = (url or "").strip()
+        if not raw_url or raw_url.startswith(
+            ("about:", "data:", "chrome:", "devtools:", "custom://")
+        ):
+            return None
+
+        # Never log plaintext history while privacy lock is engaged
+        if self.privacy.is_enabled and not self.privacy.is_unlocked:
+            return None
+
+        clean_url = sanitize_url(raw_url)
+        clean_title = (title or clean_url).strip()
+        now = self._now_iso()
+
+        stored_title = (
+            self.privacy.encrypt_text(clean_title)
+            if self.privacy.is_enabled
+            else clean_title
+        )
+        stored_url = (
+            self.privacy.encrypt_text(clean_url)
+            if self.privacy.is_enabled
+            else clean_url
+        )
+
+        with self._connect() as conn:
+            last = conn.execute(
+                "SELECT id, url FROM history ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if last:
+                last_url = (
+                    self.privacy.decrypt_text(last["url"])
+                    if self.privacy.is_enabled
+                    else last["url"]
+                )
+                if last_url == clean_url:
+                    conn.execute(
+                        "UPDATE history SET title = ?, visited_at = ? WHERE id = ?",
+                        (stored_title, now, last["id"]),
+                    )
+                    return int(last["id"])
+
+            cursor = conn.execute(
+                "INSERT INTO history (title, url, visited_at) VALUES (?, ?, ?)",
+                (stored_title, stored_url, now),
+            )
+            return int(cursor.lastrowid)
+
+    def get_history(self, query: str = "", limit: int = 200) -> list[dict[str, Any]]:
+        """Retrieve history entries ordered from most recent. Requires unlock if passcode is set."""
+        if self.privacy.is_enabled and not self.privacy.is_unlocked:
+            raise PermissionError("History is locked. Unlock with your privacy passcode first.")
+
+        q = (query or "").strip().lower()
+
+        if not self.privacy.is_enabled:
+            with self._connect() as conn:
+                if q:
+                    like = f"%{q}%"
+                    rows = conn.execute(
+                        """
+                        SELECT id, title, url, visited_at
+                        FROM history
+                        WHERE LOWER(title) LIKE ? OR LOWER(url) LIKE ?
+                        ORDER BY id DESC
+                        LIMIT ?
+                        """,
+                        (like, like, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT id, title, url, visited_at
+                        FROM history
+                        ORDER BY id DESC
+                        LIMIT ?
+                        """,
+                        (limit,),
+                    ).fetchall()
+            return [dict(row) for row in rows]
+
+        # Encrypted mode: fetch rows, decrypt in memory, filter safely
