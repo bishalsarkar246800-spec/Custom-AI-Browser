@@ -530,3 +530,210 @@ class AccountDialog(QDialog):
         self.in_email.setPlaceholderText("you@example.com")
         self.in_pass = QLineEdit()
         self.in_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self.in_pass.setPlaceholderText("Password")
+        in_form.addRow("Email:", self.in_email)
+        in_form.addRow("Password:", self.in_pass)
+        in_layout.addLayout(in_form)
+        in_btn = QPushButton("Sign In")
+        in_btn.setObjectName("PrimaryBtn")
+        in_btn.clicked.connect(self._sign_in)
+        in_layout.addWidget(in_btn)
+        tabs.addTab(in_widget, "Sign In")
+
+        # Sign Up Tab
+        up_widget = QWidget()
+        up_layout = QVBoxLayout(up_widget)
+        up_form = QFormLayout()
+        self.up_name = QLineEdit()
+        self.up_name.setPlaceholderText("Full Name")
+        self.up_email = QLineEdit()
+        self.up_email.setPlaceholderText("you@example.com")
+        self.up_pass = QLineEdit()
+        self.up_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self.up_pass.setPlaceholderText("Minimum 6 characters")
+        up_form.addRow("Name:", self.up_name)
+        up_form.addRow("Email:", self.up_email)
+        up_form.addRow("Password:", self.up_pass)
+        up_layout.addLayout(up_form)
+        up_btn = QPushButton("Create Account")
+        up_btn.setObjectName("PrimaryBtn")
+        up_btn.clicked.connect(self._sign_up)
+        up_layout.addWidget(up_btn)
+        tabs.addTab(up_widget, "Sign Up")
+
+        layout.addWidget(tabs)
+
+    def _sign_in(self) -> None:
+        try:
+            self.account_manager.sign_in(self.in_email.text(), self.in_pass.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Sign In Failed", str(exc))
+            return
+        self.account_switched.emit()
+        self.accept()
+
+    def _sign_up(self) -> None:
+        try:
+            self.account_manager.sign_up(
+                self.up_name.text(), self.up_email.text(), self.up_pass.text()
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Sign Up Failed", str(exc))
+            return
+        self.account_switched.emit()
+        self.accept()
+
+    def _sign_out(self) -> None:
+        self.account_manager.sign_out()
+        self.account_switched.emit()
+        self.accept()
+
+
+class DownloadsDialog(QDialog):
+    """Chrome-style Downloads manager dialog (Cmd/Ctrl+J)."""
+
+    def __init__(self, downloads: list[dict[str, Any]], parent=None) -> None:
+        super().__init__(parent)
+        self.downloads = downloads
+        self.setWindowTitle("Downloads")
+        self.resize(580, 400)
+        self._build_ui()
+        self._populate()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        header = QLabel("Downloads")
+        header.setStyleSheet("font-size: 16px; font-weight: 700;")
+        layout.addWidget(header)
+
+        self.list_widget = QListWidget()
+        layout.addWidget(self.list_widget)
+
+        btn_row = QHBoxLayout()
+        open_btn = QPushButton("Open File")
+        open_btn.setObjectName("PrimaryBtn")
+        open_btn.clicked.connect(self._open_selected)
+
+        folder_btn = QPushButton("Show in Folder")
+        folder_btn.clicked.connect(self._show_in_folder)
+
+        clear_btn = QPushButton("Clear List")
+        clear_btn.clicked.connect(self._clear_list)
+
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+
+        btn_row.addWidget(open_btn)
+        btn_row.addWidget(folder_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(clear_btn)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def _populate(self) -> None:
+        self.list_widget.clear()
+        if not self.downloads:
+            item = QListWidgetItem("No downloads in this session.")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list_widget.addItem(item)
+            return
+
+        for entry in reversed(self.downloads):
+            text = f"{entry['filename']}  —  {entry['status']}\n{entry['path']}"
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            self.list_widget.addItem(item)
+
+    def _open_selected(self) -> None:
+        item = self.list_widget.currentItem()
+        if not item:
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data and Path(data["path"]).exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(data["path"]))
+
+    def _show_in_folder(self) -> None:
+        item = self.list_widget.currentItem()
+        if not item:
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data:
+            parent_dir = Path(data["path"]).parent
+            if parent_dir.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(parent_dir)))
+
+    def _clear_list(self) -> None:
+        self.downloads.clear()
+        self._populate()
+
+
+class CommandPalette(QDialog):
+    """Vivaldi / Arc-inspired keyboard Command Palette (Cmd/Ctrl+K or Cmd/Ctrl+Shift+P)."""
+
+    def __init__(self, entries: list[tuple[str, Callable[[], None]]], parent=None) -> None:
+        super().__init__(parent)
+        self.entries = entries
+        self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("CommandPaletteDialog")
+        self.resize(520, 320)
+        self._build_ui()
+        self._filter("")
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("SearchInput")
+        self.search_input.setPlaceholderText("Type a command, tab title, or bookmark...")
+        self.search_input.textChanged.connect(self._filter)
+        self.search_input.installEventFilter(self)
+        layout.addWidget(self.search_input)
+
+        self.list_widget = QListWidget()
+        self.list_widget.itemActivated.connect(self._run_item)
+        self.list_widget.itemClicked.connect(self._run_item)
+        layout.addWidget(self.list_widget)
+        self.search_input.setFocus()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self.search_input and event.type() == event.Type.KeyPress:
+            key = event.key()
+            if key == Qt.Key.Key_Escape:
+                self.reject()
+                return True
+            if key == Qt.Key.Key_Down:
+                row = min(self.list_widget.currentRow() + 1, self.list_widget.count() - 1)
+                self.list_widget.setCurrentRow(row)
+                return True
+            if key == Qt.Key.Key_Up:
+                row = max(self.list_widget.currentRow() - 1, 0)
+                self.list_widget.setCurrentRow(row)
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                item = self.list_widget.currentItem()
+                if item:
+                    self._run_item(item)
+                return True
+        return super().eventFilter(obj, event)
+
+    def _filter(self, text: str) -> None:
+        q = (text or "").strip().lower()
+        self.list_widget.clear()
+        for label, cb in self.entries:
+            if not q or q in label.lower():
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, cb)
+                self.list_widget.addItem(item)
+        if self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
+    def _run_item(self, item: QListWidgetItem) -> None:
+        cb = item.data(Qt.ItemDataRole.UserRole)
+        self.accept()
+        if callable(cb):
+            cb()
