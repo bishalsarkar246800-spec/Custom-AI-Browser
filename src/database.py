@@ -261,3 +261,78 @@ class BrowserDatabase:
         raw_url = (url or "").strip()
         if not raw_url or raw_url.startswith(("about:", "data:", "custom://", "javascript:")):
             return False
+
+        clean_url = sanitize_url(raw_url)
+        clean_title = (title or clean_url).strip()
+        now = self._now_iso()
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO bookmarks (title, url, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(url) DO UPDATE SET title = excluded.title
+                """,
+                (clean_title, clean_url, now),
+            )
+        return True
+
+    def remove_bookmark(self, url: str) -> bool:
+        """Remove a bookmark by URL."""
+        clean_url = sanitize_url((url or "").strip())
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM bookmarks WHERE url = ?", (clean_url,))
+            return cursor.rowcount > 0
+
+    def delete_bookmark_by_id(self, bookmark_id: int) -> bool:
+        """Remove a bookmark by row ID."""
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM bookmarks WHERE id = ?", (bookmark_id,))
+            return cursor.rowcount > 0
+
+    def is_bookmarked(self, url: str) -> bool:
+        """Check whether a URL is currently bookmarked."""
+        clean_url = sanitize_url((url or "").strip())
+        if not clean_url:
+            return False
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM bookmarks WHERE url = ? LIMIT 1", (clean_url,)
+            ).fetchone()
+            return row is not None
+
+    def toggle_bookmark(self, title: str, url: str) -> bool:
+        """Toggle bookmark state for URL. Returns True if now bookmarked, False if removed."""
+        if self.is_bookmarked(url):
+            self.remove_bookmark(url)
+            return False
+        self.add_bookmark(title, url)
+        return True
+
+    def get_bookmarks(self, query: str = "", limit: int = 200) -> list[dict[str, Any]]:
+        """Retrieve bookmarks ordered from newest, optionally filtered by title or URL."""
+        q = (query or "").strip()
+        with self._connect() as conn:
+            if q:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    """
+                    SELECT id, title, url, created_at
+                    FROM bookmarks
+                    WHERE title LIKE ? OR url LIKE ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (like, like, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, title, url, created_at
+                    FROM bookmarks
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [dict(row) for row in rows]
