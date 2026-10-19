@@ -330,3 +330,203 @@ class SecurityDialog(QDialog):
         self.confirm_input.setPlaceholderText("Confirm passcode")
         form.addRow("New Passcode:", self.passcode_input)
         form.addRow("Confirm:", self.confirm_input)
+        lock_layout.addLayout(form)
+
+        self.startup_lock_cb = QCheckBox("Require passcode on browser startup")
+        self.startup_lock_cb.setChecked(self.db.privacy.lock_on_startup)
+        self.startup_lock_cb.toggled.connect(self._on_startup_lock_toggled)
+        lock_layout.addWidget(self.startup_lock_cb)
+
+        lock_btn_row = QHBoxLayout()
+        self.set_pass_btn = QPushButton("Enable / Update Passcode")
+        self.set_pass_btn.setObjectName("PrimaryBtn")
+        self.set_pass_btn.clicked.connect(self._set_passcode)
+
+        self.lock_now_btn = QPushButton("Lock History Now")
+        self.lock_now_btn.clicked.connect(self._lock_now)
+
+        self.disable_pass_btn = QPushButton("Disable Passcode")
+        self.disable_pass_btn.setObjectName("DangerBtn")
+        self.disable_pass_btn.clicked.connect(self._disable_passcode)
+
+        lock_btn_row.addWidget(self.set_pass_btn)
+        lock_btn_row.addWidget(self.lock_now_btn)
+        lock_btn_row.addWidget(self.disable_pass_btn)
+        lock_layout.addLayout(lock_btn_row)
+        layout.addWidget(lock_group)
+
+        # Panic wipe + close
+        bottom_row = QHBoxLayout()
+        self.wipe_btn = QPushButton("Clear All Browsing Data (History, Cookies, Cache)")
+        self.wipe_btn.setObjectName("DangerBtn")
+        self.wipe_btn.clicked.connect(self._wipe_all)
+
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+
+        bottom_row.addWidget(self.wipe_btn)
+        bottom_row.addStretch()
+        bottom_row.addWidget(close_btn)
+        layout.addLayout(bottom_row)
+
+    def _refresh_status(self) -> None:
+        enabled = self.db.privacy.is_enabled
+        unlocked = self.db.privacy.is_unlocked
+        if not enabled:
+            self.lock_status_label.setText(
+                "Status: Passcode NOT set (set a passcode to AES-encrypt history in SQLite)."
+            )
+            self.lock_status_label.setStyleSheet("color: #9A6B20;")
+        elif unlocked:
+            self.lock_status_label.setText("Status: Passcode Enabled (AES Encrypted • Unlocked in session)")
+            self.lock_status_label.setStyleSheet("color: #3E756E;")
+        else:
+            self.lock_status_label.setText("Status: Passcode Enabled (History Locked)")
+            self.lock_status_label.setStyleSheet("color: #C9533B;")
+
+        self.startup_lock_cb.setEnabled(enabled)
+        self.lock_now_btn.setEnabled(enabled and unlocked)
+        self.disable_pass_btn.setEnabled(enabled)
+
+    def _on_startup_lock_toggled(self, checked: bool) -> None:
+        self.db.privacy.set_lock_on_startup(checked)
+
+    def _set_passcode(self) -> None:
+        p1 = self.passcode_input.text()
+        p2 = self.confirm_input.text()
+        if len(p1) < 4:
+            QMessageBox.warning(self, "Weak Passcode", "Passcode must be at least 4 characters.")
+            return
+        if p1 != p2:
+            QMessageBox.warning(self, "Mismatch", "Passcodes do not match.")
+            return
+
+        if self.db.privacy.is_enabled and not self.db.privacy.is_unlocked:
+            if not ensure_history_unlocked(self.db, self):
+                return
+
+        old_privacy = None
+        if self.db.privacy.is_enabled:
+            old_privacy = PrivacyManager(self.db.privacy.data_dir)
+            # Copy active cipher reference for re-encryption
+            old_privacy._fernet = self.db.privacy._fernet
+
+        self.db.privacy.set_passcode(p1, lock_on_startup=self.startup_lock_cb.isChecked())
+        if old_privacy is not None:
+            self.db.reencrypt_history(old_privacy)
+        else:
+            self.db.migrate_history_encryption()
+
+        self.passcode_input.clear()
+        self.confirm_input.clear()
+        self._refresh_status()
+        QMessageBox.information(
+            self,
+            "History Encrypted",
+            "Privacy passcode enabled. Browsing history is now AES-encrypted in SQLite.",
+        )
+
+    def _lock_now(self) -> None:
+        self.db.privacy.lock()
+        self._refresh_status()
+
+    def _disable_passcode(self) -> None:
+        if not ensure_history_unlocked(self.db, self):
+            return
+        reply = QMessageBox.question(
+            self,
+            "Disable Privacy Passcode",
+            "Disabling the passcode will decrypt stored history in browser.db. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            active_copy = PrivacyManager(self.db.privacy.data_dir)
+            active_copy._fernet = self.db.privacy._fernet
+            self.db.decrypt_all_history_in_place(active_copy)
+            self.db.privacy.disable_passcode()
+            self._refresh_status()
+
+    def _wipe_all(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "Clear All Browsing Data",
+            "This will permanently delete all history, cookies, HTTP cache, and active AI page context. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.clear_all_data_callback()
+            QMessageBox.information(self, "Cleared", "All browsing data has been wiped.")
+
+
+class AccountDialog(QDialog):
+    """Chrome-style local profile Sign Up / Sign In / Sign Out dialog."""
+
+    account_switched = pyqtSignal()
+
+    def __init__(self, account_manager: AccountManager, parent=None) -> None:
+        super().__init__(parent)
+        self.account_manager = account_manager
+        self.setWindowTitle("Browser Profile & Account")
+        self.resize(440, 340)
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        active = self.account_manager.get_active_user()
+        if active is not None:
+            header = QLabel(f"Signed in as {active['name']}")
+            header.setStyleSheet("font-size: 16px; font-weight: 700;")
+            layout.addWidget(header)
+
+            info = QLabel(
+                f"Email: {active['email']}\n"
+                f"Profile ID: {active['id']}\n\n"
+                "Your history, bookmarks, cookies, and saved logins are isolated "
+                "inside your own private profile folder."
+            )
+            info.setWordWrap(True)
+            info.setStyleSheet("color: #5D574E; font-size: 12px; line-height: 1.5;")
+            layout.addWidget(info)
+
+            layout.addStretch()
+            btn_row = QHBoxLayout()
+            sign_out_btn = QPushButton("Sign Out")
+            sign_out_btn.setObjectName("DangerBtn")
+            sign_out_btn.clicked.connect(self._sign_out)
+
+            close_btn = QPushButton("Close")
+            close_btn.clicked.connect(self.accept)
+
+            btn_row.addWidget(sign_out_btn)
+            btn_row.addStretch()
+            btn_row.addWidget(close_btn)
+            layout.addLayout(btn_row)
+            return
+
+        title = QLabel("Profile Sign In / Sign Up")
+        title.setStyleSheet("font-size: 16px; font-weight: 700;")
+        layout.addWidget(title)
+
+        sub = QLabel(
+            "Sign in or create a local profile so your history, bookmarks, and "
+            "cookies stay separated from other users on this device."
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #5D574E; font-size: 12px;")
+        layout.addWidget(sub)
+
+        tabs = QTabWidget()
+
+        # Sign In Tab
+        in_widget = QWidget()
+        in_layout = QVBoxLayout(in_widget)
+        in_form = QFormLayout()
+        self.in_email = QLineEdit()
+        self.in_email.setPlaceholderText("you@example.com")
+        self.in_pass = QLineEdit()
+        self.in_pass.setEchoMode(QLineEdit.EchoMode.Password)
