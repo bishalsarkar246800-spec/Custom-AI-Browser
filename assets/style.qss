@@ -1,0 +1,230 @@
+/* Minimalist Retro Paper & Vintage Teal Theme */
+
+QMainWindow {
+    background-color: #DED5C2;
+    color: #2B2825;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Georgia, Helvetica, Arial, sans-serif;
+    font-size: 13px;
+}
+
+QDialog {
+    background-color: #EFE8D8;
+    color: #2B2825;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Georgia, Helvetica, Arial, sans-serif;
+    font-size: 13px;
+}
+
+QWidget {
+    color: #2B2825;
+}
+
+/* Top Tab Strip (Retro Paper Tabs on Top, Native macOS Integrated) */
+QWidget#TabStripContainer {
+    background-color: #DED5C2;
+    border-bottom: none;
+}
+
+QTabBar#BrowserTabBar {
+    background-color: transparent;
+    border: none;
+    qproperty-drawBase: 0;
+}
+
+QTabBar#BrowserTabBar::tab {
+    background-color: transparent;
+    color: #5D574E;
+    border: 1px solid transparent;
+    border-bottom: none;
+    padding: 8px 10px 8px 14px;
+    min-width: 130px;
+    max-width: 210px;
+    margin-top: 6px;
+    margin-right: 3px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QTabBar#BrowserTabBar::tab:hover {
+    background-color: rgba(245, 240, 229, 0.55);
+    color: #2B2825;
+}
+
+QTabBar#BrowserTabBar::tab:selected {
+    background-color: #F5F0E5;
+    color: #1F1D1A;
+    border-top: 2px solid #C9533B;
+    border-left: 1px solid #C6BCA6;
+    border-right: 1px solid #C6BCA6;
+    font-weight: 600;
+}
+
+QToolButton#TabCloseBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 9px;
+    padding: 0px;
+    margin: 5px 2px 0px 4px;
+}
+
+QToolButton#TabCloseBtn:hover {
+    background-color: #E2D9C5;
+}
+
+QToolButton#NewTabBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 13px;
+    padding: 4px;
+    margin: 8px 6px 4px 4px;
+    min-width: 26px;
+    min-height: 26px;
+    max-width: 26px;
+    max-height: 26px;
+}
+
+QToolButton#NewTabBtn:hover {
+    background-color: #CFC5AE;
+}
+
+/* Navigation Bar + Retro Tactile Omnibox */
+QWidget#NavBarContainer {
+    background-color: #F5F0E5;
+    border-top: 1px solid #C6BCA6;
+    border-bottom: 1px solid #C6BCA6;
+}
+
+QToolButton#NavIconBtn, QToolButton#MenuBtn, QToolButton#ShieldBtn, QToolButton#LeoToggleBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px;
+    min-width: 28px;
+    min-height: 28px;
+    max-width: 28px;
+    max-height: 28px;
+}
+
+QToolButton#NavIconBtn:hover,
+QToolButton#MenuBtn:hover,
+QToolButton#ShieldBtn:hover,
+QToolButton#LeoToggleBtn:hover {
+    background-color: #E5DEC9;
+    border: 1px solid #C8BEA8;
+}
+
+QToolButton#NavIconBtn:pressed,
+QToolButton#MenuBtn:pressed,
+QToolButton#ShieldBtn:pressed,
+QToolButton#LeoToggleBtn:pressed {
+    background-color: #D7CEB8;
+}
+
+QToolButton#NavIconBtn:disabled {
+    opacity: 0.35;
+}
+
+QToolButton#LeoToggleBtn:checked {
+    background-color: rgba(201, 83, 59, 0.14);
+    border: 1px solid #C9533B;
+}
+
+QToolButton#MenuBtn::menu-indicator {
+    image: none;
+}
+
+/* Circular Profile Avatar Button (No duplicate Sign-In text) */
+QToolButton#ProfileBtn {
+    background-color: #EAE2D0;
+    color: #2B2825;
+    border: 1px solid #B8AE98;
+    border-radius: 14px;
+    padding: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 28px;
+    min-height: 28px;
+    max-width: 28px;
+    max-height: 28px;
+}
+
+QToolButton#ProfileBtn:hover {
+    background-color: #DFD5BF;
+    border: 1px solid #2B2825;
+}
+
+QToolButton#ProfileBtn[signedIn="true"] {
+    background-color: #7AA7A1;
+    color: #FCF9F2;
+    border: 1px solid #2B2825;
+}
+
+QMainWindow[privateMode="true"] {
+    background-color: #1A1B22;
+    color: #EAE7F2;
+}
+
+/* Private Mode Cohesive Dark Obsidian-Lavender Chrome (Chrome / Firefox / Zen inspired) */
+QWidget#TabStripContainer[privateMode="true"] {
+    background-color: #1A1B22;
+}
+
+QTabBar#BrowserTabBar[privateMode="true"]::tab {
+    color: #9A98AC;
+}
+
+QTabBar#BrowserTabBar[privateMode="true"]::tab:hover {
+    background-color: rgba(38, 40, 52, 0.78);
+    color: #EAE7F2;
+}
+
+QTabBar#BrowserTabBar[privateMode="true"]::tab:selected {
+    background-color: #23252F;
+    color: #F4F2FA;
+    border-top: 2px solid #9A8FD0;
+    border-left: 1px solid #353848;
+    border-right: 1px solid #353848;
+}
+
+QToolButton#NewTabBtn[privateMode="true"]:hover {
+    background-color: #2C2E3A;
+}
+
+QWidget#NavBarContainer[privateMode="true"] {
+    background-color: #23252F;
+    border-top: 1px solid #353848;
+    border-bottom: 1px solid #16171D;
+}
+
+QFrame#OmniboxContainer[privateMode="true"] {
+    background-color: #15161C;
+    border: 1.5px solid #373A4A;
+}
+
+QFrame#OmniboxContainer[privateMode="true"]:hover {
+    border: 1.5px solid #53576E;
+}
+
+QFrame#OmniboxContainer[privateMode="true"][focused="true"] {
+    border: 1.5px solid #9A8FD0;
+    background-color: #121318;
+}
+
+QLineEdit#UrlBar[privateMode="true"] {
+    color: #EFEDF6;
+}
+
+QToolButton#NavIconBtn[privateMode="true"]:hover,
+QToolButton#MenuBtn[privateMode="true"]:hover,
+QToolButton#ShieldBtn[privateMode="true"]:hover,
+QToolButton#LeoToggleBtn[privateMode="true"]:hover {
+    background-color: #2F3240;
+    border: 1px solid #44485B;
+}
+
+QToolButton#OmniboxStarBtn[privateMode="true"]:hover,
+QToolButton#OmniboxReaderBtn[privateMode="true"]:hover {
+    background-color: #292B37;
+}
+
