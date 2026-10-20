@@ -228,3 +228,247 @@ QToolButton#OmniboxReaderBtn[privateMode="true"]:hover {
     background-color: #292B37;
 }
 
+QToolButton#ProfileBtn[privateMode="true"] {
+    background-color: #2E303D;
+    color: #EFEDF6;
+    border: 1px solid #494D61;
+}
+
+/* Inline Omnibox Badges (Private Pill, Zoom Pill, Reader Mode) */
+QLabel#OmniboxPrivatePill {
+    background-color: rgba(154, 143, 208, 0.16);
+    color: #BEB5E8;
+    border: 1px solid #6E659E;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QToolButton#OmniboxZoomBtn {
+    background-color: #EAE2D0;
+    color: #2B2825;
+    border: 1px solid #C6BCA6;
+    border-radius: 9px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QToolButton#OmniboxZoomBtn:hover {
+    background-color: #DFD5BF;
+}
+
+QToolButton#OmniboxReaderBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 12px;
+    padding: 3px;
+    min-width: 24px;
+    min-height: 24px;
+    max-width: 24px;
+    max-height: 24px;
+}
+
+QToolButton#OmniboxReaderBtn:hover {
+    background-color: #EDE6D6;
+}
+
+/* Vertical Tab Sidebar (Arc / Zen Inspired) */
+QWidget#VerticalTabRail {
+    background-color: #E7DFCE;
+    border-right: 1px solid #C6BCA6;
+}
+
+QWidget#VerticalTabRail[privateMode="true"] {
+    background-color: #1D1E26;
+    border-right: 1px solid #333645;
+}
+
+QListWidget#VerticalTabsList {
+    background-color: transparent;
+    border: none;
+    padding: 4px;
+}
+
+QListWidget#VerticalTabsList::item {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 7px 10px;
+    margin-bottom: 3px;
+    font-size: 12px;
+}
+
+QListWidget#VerticalTabsList::item:selected {
+    background-color: #FAF6EC;
+    border: 1px solid #2B2825;
+    color: #1F1D1A;
+    font-weight: 600;
+}
+
+QListWidget#VerticalTabsList[privateMode="true"]::item {
+    color: #A7A5B8;
+}
+
+QListWidget#VerticalTabsList[privateMode="true"]::item:selected {
+    background-color: #292B37;
+    border: 1px solid #9A8FD0;
+    color: #F4F2FA;
+}
+
+/* Command Palette & Split View Handle */
+QDialog#CommandPaletteDialog {
+    background-color: #FAF6EC;
+    border: 2px solid #2B2825;
+    border-radius: 8px;
+}
+
+QSplitter::handle {
+    background-color: #C6BCA6;
+}
+
+QSplitter::handle:hover {
+    background-color: #C9533B;
+}
+
+/* Toggleable Chrome-style Bookmarks Bar */
+QWidget#BookmarksBar {
+    background-color: #EFE8D8;
+    border-bottom: 1px solid #D1C7B1;
+}
+
+QToolButton#BookmarkChipBtn {
+    background-color: transparent;
+    color: #3D3934;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+QToolButton#BookmarkChipBtn:hover {
+    background-color: #E3DAC6;
+    border: 1px solid #C6BCA6;
+}
+
+/* Find in Page Bar (Cmd/Ctrl+F) */
+QWidget#FindBarContainer {
+    background-color: #F5F0E5;
+    border-bottom: 1px solid #C6BCA6;
+}
+
+QLineEdit#FindInput {
+    background-color: #FCF9F2;
+    color: #2B2825;
+    border: 1px solid #B8AE98;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 12px;
+    min-width: 220px;
+}
+
+QLineEdit#FindInput:focus {
+    border: 1.5px solid #2B2825;
+}
+
+/* Tactile Paper Omnibox */
+QFrame#OmniboxContainer {
+    background-color: #FCF9F2;
+    border: 1.5px solid #C6BCA6;
+    border-radius: 16px;
+    min-height: 32px;
+    max-height: 32px;
+}
+
+QFrame#OmniboxContainer:hover {
+    border: 1.5px solid #9E947F;
+}
+
+QFrame#OmniboxContainer[focused="true"] {
+    border: 1.5px solid #2B2825;
+    background-color: #FFFFFF;
+}
+
+QLabel#OmniboxLeadIcon {
+    background-color: transparent;
+    padding-left: 6px;
+}
+
+QLineEdit#UrlBar {
+    background-color: transparent;
+    color: #2B2825;
+    border: none;
+    padding: 3px 6px;
+    font-size: 13px;
+    selection-background-color: #7AA7A1;
+    selection-color: #FFFFFF;
+}
+
+QToolButton#OmniboxStarBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 3px;
+    min-width: 24px;
+    min-height: 24px;
+    max-width: 24px;
+    max-height: 24px;
+    margin-right: 3px;
+}
+
+QToolButton#OmniboxStarBtn:hover {
+    background-color: #EDE6D6;
+}
+
+/* Terracotta Loading Progress Bar */
+QProgressBar#PageLoadProgress {
+    background-color: #F5F0E5;
+    border: none;
+    height: 2px;
+    max-height: 2px;
+}
+
+QProgressBar#PageLoadProgress::chunk {
+    background-color: #C9533B;
+}
+
+/* Dropdown Menu */
+QMenu {
+    background-color: #FAF6EC;
+    color: #2B2825;
+    border: 1.5px solid #2B2825;
+    border-radius: 6px;
+    padding: 5px;
+}
+
+QMenu::item {
+    padding: 7px 22px 7px 14px;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+QMenu::item:selected {
+    background-color: #7AA7A1;
+    color: #FFFFFF;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: #D7CEBA;
+    margin: 5px 8px;
+}
+
+/* Status Bar */
+QStatusBar {
+    background-color: #E7DFCE;
+    color: #5D574E;
+    border-top: 1px solid #C6BCA6;
+    font-size: 11px;
+    padding: 1px 8px;
+}
+
+/* Minimalist Retro Assistant Sidebar */
+QDockWidget {
+    background-color: #F3EDE0;
+    color: #2B2825;
