@@ -300,3 +300,110 @@ class AISidebar(QWidget):
 
         self.summarize_btn = QPushButton("Summarize Tab")
         self.summarize_btn.setObjectName("ContextPageBtn")
+        self.summarize_btn.clicked.connect(lambda: self.attach_current_page(auto_summarize=True))
+
+        ctx_btn_row.addWidget(self.read_page_btn)
+        ctx_btn_row.addWidget(self.summarize_btn)
+        layout.addLayout(ctx_btn_row)
+
+        # Attached page context pill
+        ctx_pill_row = QHBoxLayout()
+        self.context_pill = QLabel("No page attached (click 'Read Current Page' to add context)")
+        self.context_pill.setStyleSheet("color: #6B655B; font-size: 11px;")
+        self.context_pill.setWordWrap(True)
+        self.clear_ctx_btn = QPushButton("×")
+        self.clear_ctx_btn.setFixedSize(24, 24)
+        self.clear_ctx_btn.setToolTip("Clear attached page context")
+        self.clear_ctx_btn.hide()
+        self.clear_ctx_btn.clicked.connect(self._clear_attached_page)
+        ctx_pill_row.addWidget(self.context_pill, 1)
+        ctx_pill_row.addWidget(self.clear_ctx_btn)
+        layout.addLayout(ctx_pill_row)
+
+        # Chat log
+        self.chat_view = QTextBrowser()
+        self.chat_view.setObjectName("AiChatHistory")
+        self.chat_view.setOpenExternalLinks(False)
+        self.chat_view.anchorClicked.connect(self._on_chat_link_clicked)
+        layout.addWidget(self.chat_view, 1)
+
+        self._append_system_message(
+            "Local AI ready. Click 'Read Current Page' for page Q&A, or use /bookmarks, /history, /open <url>."
+        )
+
+        # Prompt box + Send / Stop / Clear
+        self.prompt_input = ChatInputBox()
+        self.prompt_input.setObjectName("AiPromptInput")
+        self.prompt_input.setPlaceholderText(
+            "Ask about the page, or run /bookmarks, /open ... (Enter to send)"
+        )
+        self.prompt_input.setMaximumHeight(86)
+        self.prompt_input.submit_requested.connect(self.send_prompt)
+        layout.addWidget(self.prompt_input)
+
+        action_row = QHBoxLayout()
+        self.clear_chat_btn = QPushButton("Clear")
+        self.clear_chat_btn.clicked.connect(self._clear_chat)
+
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self._stop_generation)
+
+        self.send_btn = QPushButton("Send")
+        self.send_btn.setObjectName("PrimaryBtn")
+        self.send_btn.clicked.connect(self.send_prompt)
+
+        action_row.addWidget(self.clear_chat_btn)
+        action_row.addStretch()
+        action_row.addWidget(self.stop_btn)
+        action_row.addWidget(self.send_btn)
+        layout.addLayout(action_row)
+
+    # ------------------------------------------------------------------
+    # Ollama Discovery & Status
+    # ------------------------------------------------------------------
+    def refresh_ollama_status(self) -> None:
+        if self._models_worker and self._models_worker.isRunning():
+            return
+        self.status_label.setText("● Checking Ollama...")
+        self.status_label.setStyleSheet("color: #9ba5b8;")
+        self._models_worker = OllamaModelsWorker(parent=self)
+        self._models_worker.models_loaded.connect(self._on_models_loaded)
+        self._models_worker.start()
+
+    def _on_models_loaded(self, online: bool, models: list[str], _err: str) -> None:
+        self.ollama_online = online
+        previous = self.model_combo.currentText()
+        self.model_combo.clear()
+
+        if not online:
+            self.status_label.setText("● Ollama Offline (localhost:11434)")
+            self.status_label.setStyleSheet("color: #B5412A;")
+            self.model_combo.addItem("Ollama offline — start 'ollama serve'")
+            self.model_combo.setEnabled(False)
+            return
+
+        if not models:
+            self.status_label.setText("● Ollama Online (0 models pulled)")
+            self.status_label.setStyleSheet("color: #9A6B20;")
+            self.model_combo.addItem("No models — run 'ollama pull llama3.2'")
+            self.model_combo.setEnabled(False)
+            return
+
+        self.status_label.setText(f"● Ollama Connected ({len(models)} models)")
+        self.status_label.setStyleSheet("color: #3E756E;")
+        self.model_combo.addItems(models)
+        self.model_combo.setEnabled(True)
+        if previous in models:
+            self.model_combo.setCurrentText(previous)
+
+    # ------------------------------------------------------------------
+    # Page Context Extraction
+    # ------------------------------------------------------------------
+    def attach_current_page(self, auto_summarize: bool = False) -> None:
+        self.context_pill.setText("Reading active tab...")
+
+        def _on_extracted(ctx: dict[str, str]) -> None:
+            sanitized_url = sanitize_url(ctx.get("url", ""))
+            clean_ctx = {
+                "title": ctx.get("title", ""),
