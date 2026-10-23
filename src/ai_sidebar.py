@@ -98,3 +98,104 @@ class OllamaChatWorker(QThread):
         self.enable_mcp_tools = enable_mcp_tools
         self.live_page_context = live_page_context
         self.base_url = base_url.rstrip("/")
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def _dispatch_ui_callable(self, fn: Callable[[], None]) -> None:
+        self.ui_action_requested.emit(fn)
+
+    def _confirm_external_action(self, tool_name: str, target_url: str) -> bool:
+        """Ask the user on the GUI thread before an AI tool call navigates or fetches."""
+        event = threading.Event()
+        holder: dict[str, Any] = {"event": event, "approved": False}
+        self.confirm_action_requested.emit(tool_name, target_url, holder)
+        event.wait(timeout=30.0)
+        return bool(holder.get("approved", False))
+
+    def run(self) -> None:
+        if not is_local_ollama_url(self.base_url):
+            self.error_occurred.emit("Security policy blocked non-local Ollama endpoint.")
+            return
+        tools = self.mcp_client.get_ollama_tool_schemas() if self.enable_mcp_tools else []
+        try:
+            self._chat_loop(tools)
+        except Exception as exc:
+            if not self._cancelled:
+                self.error_occurred.emit(str(exc))
+
+    def _chat_loop(self, tools: list[dict[str, Any]]) -> None:
+        max_tool_rounds = 4
+        use_tools = bool(tools)
+
+        for _round in range(max_tool_rounds):
+            if self._cancelled:
+                return
+
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": self.messages,
+                "stream": True,
+            }
+            if use_tools:
+                payload["tools"] = tools
+
+            full_content: list[str] = []
+            collected_tool_calls: list[dict[str, Any]] = []
+
+            try:
+                with httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
+                    with client.stream(
+                        "POST", f"{self.base_url}/api/chat", json=payload
+                    ) as resp:
+                        if resp.status_code == 400 and use_tools:
+                            # Model doesn't support native tool calling; fall back cleanly
+                            use_tools = False
+                            self.status_note.emit(
+                                "Model does not support native tools; continuing in standard chat mode."
+                            )
+                            continue
+                        resp.raise_for_status()
+
+                        for line in resp.iter_lines():
+                            if self._cancelled:
+                                return
+                            if not line:
+                                continue
+                            chunk = json.loads(line)
+                            msg = chunk.get("message") or {}
+
+                            token = msg.get("content") or ""
+                            if token:
+                                full_content.append(token)
+                                self.token_received.emit(token)
+
+                            t_calls = msg.get("tool_calls")
+                            if t_calls:
+                                collected_tool_calls.extend(t_calls)
+
+                            if chunk.get("done"):
+                                break
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 400 and use_tools:
+                    use_tools = False
+                    continue
+                raise
+
+            assistant_text = "".join(full_content)
+
+            if collected_tool_calls:
+                self.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": assistant_text,
+                        "tool_calls": collected_tool_calls,
+                    }
+                )
+                for call in collected_tool_calls:
+                    fn_info = call.get("function") or {}
+                    tool_name = fn_info.get("name", "")
+                    raw_args = fn_info.get("arguments", {})
+                    if isinstance(raw_args, str):
+                        try:
