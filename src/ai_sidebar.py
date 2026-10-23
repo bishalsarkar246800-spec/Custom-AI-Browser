@@ -527,3 +527,104 @@ class AISidebar(QWidget):
 
         self._streaming_assistant_started = False
         self.send_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+
+        self._chat_worker = OllamaChatWorker(
+            model=model,
+            messages=messages,
+            mcp_client=self.mcp_client,
+            enable_mcp_tools=self.mcp_checkbox.isChecked(),
+            live_page_context=self.attached_page,
+            parent=self,
+        )
+        self._chat_worker.token_received.connect(self._on_token_received)
+        self._chat_worker.status_note.connect(self._append_system_message)
+        self._chat_worker.ui_action_requested.connect(self._execute_ui_action)
+        self._chat_worker.confirm_action_requested.connect(self._on_confirm_external_action)
+        self._chat_worker.reply_completed.connect(self._on_reply_completed)
+        self._chat_worker.error_occurred.connect(self._on_chat_error)
+        self._chat_worker.start()
+
+    def _on_chat_link_clicked(self, qurl) -> None:
+        url_str = qurl.toString()
+        if is_safe_http_url(url_str):
+            self.open_tab_callback(url_str)
+
+    def _on_confirm_external_action(self, tool_name: str, target_url: str, holder: object) -> None:
+        if not isinstance(holder, dict):
+            return
+        reply = QMessageBox.question(
+            self,
+            "Approve AI Browser Action",
+            f"The AI assistant requested `{tool_name}` for:\n\n{target_url}\n\nAllow this action?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        holder["approved"] = reply == QMessageBox.StandardButton.Yes
+        event = holder.get("event")
+        if hasattr(event, "set"):
+            event.set()
+
+    def _execute_ui_action(self, fn_obj: object) -> None:
+        if callable(fn_obj):
+            fn_obj()
+
+    def _on_token_received(self, token: str) -> None:
+        cursor = self.chat_view.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if not self._streaming_assistant_started:
+            self._streaming_assistant_started = True
+            cursor.insertHtml("<br><b style='color:#C9533B;'>Assistant:</b><br>")
+        cursor.insertText(token)
+        self.chat_view.setTextCursor(cursor)
+        self.chat_view.ensureCursorVisible()
+
+    def _on_reply_completed(self, full_reply: str) -> None:
+        if full_reply:
+            self.chat_history.append({"role": "assistant", "content": full_reply})
+        cursor = self.chat_view.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertHtml("<br>")
+        self.send_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+
+    def _on_chat_error(self, err: str) -> None:
+        self._append_system_message(f"Ollama Error: {err}")
+        self.send_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+
+    def _stop_generation(self) -> None:
+        if self._chat_worker and self._chat_worker.isRunning():
+            self._chat_worker.cancel()
+        self.send_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self._append_system_message("Generation stopped.")
+
+    # ------------------------------------------------------------------
+    # Chat Formatting Helpers
+    # ------------------------------------------------------------------
+    def _append_user_message(self, text: str) -> None:
+        safe = html.escape(text).replace("\n", "<br>")
+        self.chat_view.append(
+            f"<div style='margin-top:8px;'><b style='color:#3E756E;'>You:</b><br>{safe}</div>"
+        )
+
+    def _append_system_message(self, text: str) -> None:
+        safe = html.escape(text).replace("\n", "<br>")
+        self.chat_view.append(
+            f"<div style='margin-top:6px; color:#6B655B; font-size:12px;'><i>{safe}</i></div>"
+        )
+
+    def _clear_chat(self) -> None:
+        self.chat_history.clear()
+        self.chat_view.clear()
+        self._append_system_message("Conversation cleared.")
+
+    def shutdown(self) -> None:
+        """Stop background QThreads and wipe temporary context files before exit."""
+        if self._chat_worker and self._chat_worker.isRunning():
+            self._chat_worker.cancel()
+            self._chat_worker.wait(1500)
+        if self._models_worker and self._models_worker.isRunning():
+            self._models_worker.wait(1000)
+        self.mcp_client.cleanup_sensitive_files()
