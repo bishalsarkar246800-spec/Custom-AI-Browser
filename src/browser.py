@@ -1475,3 +1475,441 @@ class BrowserWindow(QMainWindow):
         close_find_btn.clicked.connect(self._close_find_bar)
         find_layout.addWidget(prev_btn)
         find_layout.addWidget(next_btn)
+        find_layout.addStretch()
+        find_layout.addWidget(close_find_btn)
+        self.find_bar.hide()
+        central_layout.addWidget(self.find_bar)
+
+        # 5. Thin 2px Loading Progress Bar
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("PageLoadProgress")
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.hide()
+        central_layout.addWidget(self.progress_bar)
+
+        # 6. Main Body: Optional Vertical Tabs Rail + Tab Content Stack
+        body_row = QWidget()
+        body_layout = QHBoxLayout(body_row)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+
+        self.vertical_rail = QWidget()
+        self.vertical_rail.setObjectName("VerticalTabRail")
+        self.vertical_rail.setFixedWidth(214)
+        rail_layout = QVBoxLayout(self.vertical_rail)
+        rail_layout.setContentsMargins(8, 8, 8, 8)
+        rail_layout.setSpacing(6)
+
+        rail_btn_row = QHBoxLayout()
+        rail_new_btn = QPushButton("+ New Tab")
+        rail_new_btn.clicked.connect(lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True))
+        rail_priv_btn = QPushButton("+ Private")
+        rail_priv_btn.clicked.connect(
+            lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)
+        )
+        rail_btn_row.addWidget(rail_new_btn)
+        rail_btn_row.addWidget(rail_priv_btn)
+        rail_layout.addLayout(rail_btn_row)
+
+        self.vertical_tabs_list = QListWidget()
+        self.vertical_tabs_list.setObjectName("VerticalTabsList")
+        self.vertical_tabs_list.currentRowChanged.connect(self._on_vertical_tab_selected)
+        rail_layout.addWidget(self.vertical_tabs_list, 1)
+        self.vertical_rail.hide()
+        body_layout.addWidget(self.vertical_rail)
+
+        self.tabs = BrowserTabsController(self.tab_bar, body_row)
+        self.tabs.tab_switched.connect(self._on_current_tab_changed)
+        self.tabs.close_tab_requested.connect(self.close_tab)
+        self.tabs.tabs_list_changed.connect(self._sync_vertical_tabs_list)
+        body_layout.addWidget(self.tabs, 1)
+
+        central_layout.addWidget(body_row, 1)
+
+        self.setCentralWidget(central)
+
+        # Slim Status Bar — auto-hidden unless active download or message
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.download_status_label = QLabel("")
+        self.status_bar.addPermanentWidget(self.download_status_label)
+        self.status_bar.hide()
+
+    def _build_browser_menu(self) -> QMenu:
+        menu = QMenu(self)
+
+        new_tab_act = QAction("New Tab\tCmd+T", self)
+        new_tab_act.triggered.connect(
+            lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True)
+        )
+        menu.addAction(new_tab_act)
+
+        priv_act = QAction(icon_private(), "New Private Tab\tCmd+Shift+N", self)
+        priv_act.triggered.connect(
+            lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)
+        )
+        menu.addAction(priv_act)
+
+        reopen_act = QAction("Reopen Closed Tab\tCmd+Shift+T", self)
+        reopen_act.triggered.connect(self._reopen_closed_tab)
+        menu.addAction(reopen_act)
+
+        menu.addSeparator()
+
+        bm_act = QAction("Bookmarks Manager\tCmd+Shift+B", self)
+        bm_act.triggered.connect(self._open_bookmarks_dialog)
+        menu.addAction(bm_act)
+
+        self.bookmarks_bar_act = QAction("Show Bookmarks Bar\tCmd+Shift+O", self)
+        self.bookmarks_bar_act.setCheckable(True)
+        self.bookmarks_bar_act.toggled.connect(self._toggle_bookmarks_bar)
+        menu.addAction(self.bookmarks_bar_act)
+
+        hist_act = QAction("History\tCmd+H", self)
+        hist_act.triggered.connect(self._open_history_dialog)
+        menu.addAction(hist_act)
+
+        dl_act = QAction("Downloads\tCmd+J", self)
+        dl_act.triggered.connect(self._open_downloads_dialog)
+        menu.addAction(dl_act)
+
+        menu.addSeparator()
+
+        find_act = QAction("Find in Page...\tCmd+F", self)
+        find_act.triggered.connect(self._open_find_bar)
+        menu.addAction(find_act)
+
+        zoom_menu = menu.addMenu("Zoom")
+        zoom_in = QAction("Zoom In\tCmd++", self)
+        zoom_in.triggered.connect(lambda: self._adjust_zoom(0.1))
+        zoom_out = QAction("Zoom Out\tCmd+-", self)
+        zoom_out.triggered.connect(lambda: self._adjust_zoom(-0.1))
+        zoom_reset = QAction("Actual Size (100%)\tCmd+0", self)
+        zoom_reset.triggered.connect(lambda: self._set_zoom(1.0))
+        zoom_menu.addAction(zoom_in)
+        zoom_menu.addAction(zoom_out)
+        zoom_menu.addAction(zoom_reset)
+
+        pdf_act = QAction("Save Page as PDF...\tCmd+P", self)
+        pdf_act.triggered.connect(self._save_page_as_pdf)
+        menu.addAction(pdf_act)
+
+        tools_menu = menu.addMenu("More Tools")
+        dev_act = QAction("Developer Tools\tF12", self)
+        dev_act.triggered.connect(self._toggle_devtools)
+        src_act = QAction("View Page Source\tCmd+U", self)
+        src_act.triggered.connect(self._view_page_source)
+        fs_act = QAction("Toggle Full Screen\tF11", self)
+        fs_act.triggered.connect(self._toggle_fullscreen)
+        tools_menu.addAction(dev_act)
+        tools_menu.addAction(src_act)
+        tools_menu.addAction(fs_act)
+
+        menu.addSeparator()
+
+        ai_act = QAction("Local AI Assistant\tCmd+I", self)
+        ai_act.triggered.connect(lambda: self.ai_toggle_btn.toggle())
+        menu.addAction(ai_act)
+
+        sec_act = QAction("Privacy & Security Shields...", self)
+        sec_act.triggered.connect(self._open_security_dialog)
+        menu.addAction(sec_act)
+
+        acct_act = QAction("Profile / Sign In...", self)
+        acct_act.triggered.connect(self._open_account_dialog)
+        menu.addAction(acct_act)
+
+        self.search_engine_act = QAction("Search Engine: Google (switch to DuckDuckGo)", self)
+        self.search_engine_act.triggered.connect(self._toggle_search_engine)
+        menu.addAction(self.search_engine_act)
+
+        return menu
+
+    def _setup_menubar_and_shortcuts(self) -> None:
+        """Register native macOS MenuBar actions & ApplicationShortcuts so WebEngine never swallows keys."""
+        menubar = self.menuBar()
+
+        def _bind(
+            menu_obj: QMenu | None,
+            label: str,
+            keys: list[str] | str,
+            slot: Callable[[], None],
+            checkable: bool = False,
+        ) -> QAction:
+            act = QAction(label, self)
+            act.setCheckable(checkable)
+            seq_list = [keys] if isinstance(keys, str) else keys
+            act.setShortcuts([QKeySequence(k) for k in seq_list])
+            act.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            if checkable:
+                act.toggled.connect(slot)  # type: ignore[arg-type]
+            else:
+                act.triggered.connect(slot)
+            self.addAction(act)
+            if menu_obj is not None:
+                menu_obj.addAction(act)
+            return act
+
+        file_menu = menubar.addMenu("File")
+        _bind(file_menu, "New Tab", "Ctrl+T", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True))
+        _bind(file_menu, "New Private Tab", "Ctrl+Shift+N", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True))
+        reopen_act = _bind(file_menu, "Reopen Closed Tab", "Ctrl+Shift+T", self._reopen_closed_tab)
+        file_menu.addSeparator()
+        _bind(file_menu, "Close Tab", "Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))
+        _bind(file_menu, "Open Location", "Ctrl+L", self._focus_url_bar)
+        file_menu.addSeparator()
+        _bind(file_menu, "Save Page as PDF...", "Ctrl+P", self._save_page_as_pdf)
+
+        edit_menu = menubar.addMenu("Edit")
+        _bind(edit_menu, "Command Palette...", ["Ctrl+K", "Ctrl+Shift+P"], self._open_command_palette)
+        _bind(edit_menu, "Find in Page...", "Ctrl+F", self._open_find_bar)
+        _bind(edit_menu, "Close Find Bar", "Escape", self._close_find_bar)
+
+        view_menu = menubar.addMenu("View")
+        _bind(view_menu, "Reload Page", ["Ctrl+R", "F5"], self._reload_or_stop)
+        view_menu.addSeparator()
+        _bind(view_menu, "Toggle Reading Mode", "Ctrl+Alt+R", self._toggle_reading_mode)
+        _bind(view_menu, "Toggle Split View", "Ctrl+\\", self._toggle_split_view)
+        _bind(view_menu, "Toggle Vertical Tabs", "Ctrl+Shift+S", lambda: self.vertical_tabs_btn.toggle())
+        view_menu.addSeparator()
+        _bind(view_menu, "Zoom In", ["Ctrl+=", "Ctrl++"], lambda: self._adjust_zoom(0.1))
+        _bind(view_menu, "Zoom Out", "Ctrl+-", lambda: self._adjust_zoom(-0.1))
+        _bind(view_menu, "Actual Size", "Ctrl+0", lambda: self._set_zoom(1.0))
+        view_menu.addSeparator()
+        _bind(view_menu, "Toggle Bookmarks Bar", "Ctrl+Shift+O", lambda: self.bookmarks_bar_act.toggle())
+        _bind(view_menu, "View Page Source", "Ctrl+U", self._view_page_source)
+        _bind(view_menu, "Developer Tools", ["F12", "Ctrl+Alt+I"], self._toggle_devtools)
+        _bind(view_menu, "Toggle Full Screen", "F11", self._toggle_fullscreen)
+
+        history_menu = menubar.addMenu("History")
+        _bind(history_menu, "Back", ["Ctrl+[", "Alt+Left"], self._go_back)
+        _bind(history_menu, "Forward", ["Ctrl+]", "Alt+Right"], self._go_forward)
+        history_menu.addSeparator()
+        _bind(history_menu, "Show Full History", ["Ctrl+Y", "Ctrl+Shift+H"], self._open_history_dialog)
+        history_menu.addAction(reopen_act)
+
+        bm_menu = menubar.addMenu("Bookmarks")
+        _bind(bm_menu, "Bookmark This Tab", "Ctrl+D", self._toggle_current_bookmark)
+        _bind(bm_menu, "Bookmarks Manager", "Ctrl+Shift+B", self._open_bookmarks_dialog)
+
+        win_menu = menubar.addMenu("Window")
+        _bind(win_menu, "Downloads", "Ctrl+J", self._open_downloads_dialog)
+        _bind(win_menu, "Local AI Assistant", "Ctrl+I", lambda: self.ai_toggle_btn.toggle())
+        _bind(win_menu, "Privacy & Security Shields...", "Ctrl+,", self._open_security_dialog)
+
+        # Tab switching Cmd+1..9
+        for i in range(1, 9):
+            _bind(None, f"Tab {i}", f"Ctrl+{i}", lambda idx=i - 1: self._switch_to_tab_index(idx))
+        _bind(None, "Last Tab", "Ctrl+9", lambda: self._switch_to_tab_index(self.tabs.count() - 1))
+
+    def _switch_to_tab_index(self, idx: int) -> None:
+        if 0 <= idx < self.tabs.count():
+            self.tabs.setCurrentIndex(idx)
+
+    def _setup_ai_sidebar(self) -> None:
+        self.ai_dock = QDockWidget("Assistant", self)
+        self.ai_dock.setAllowedAreas(
+            Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea
+        )
+        self.ai_dock.setMinimumWidth(320)
+
+        self.ai_sidebar = AISidebar(
+            base_dir=self.base_dir,
+            db=self.db,
+            get_active_page_callback=self.extract_current_page_context,
+            open_tab_callback=lambda url_str: self.add_new_tab(
+                parse_smart_input(url_str, self.search_engine), switch_to=True
+            ),
+            parent=self.ai_dock,
+        )
+        self.ai_dock.setWidget(self.ai_sidebar)
+        self.ai_dock.visibilityChanged.connect(self._sync_ai_toggle_button)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.ai_dock)
+        self.ai_dock.hide()
+
+    def _setup_devtools_dock(self) -> None:
+        self.devtools_dock = QDockWidget("Developer Tools", self)
+        self.devtools_dock.setAllowedAreas(
+            Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self.devtools_view = QWebEngineView(self.devtools_dock)
+        self.devtools_dock.setWidget(self.devtools_view)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.devtools_dock)
+        self.devtools_dock.hide()
+
+    # ------------------------------------------------------------------
+    # Profile & Account Switching (Sign Up / Sign In / Sign Out)
+    # ------------------------------------------------------------------
+    def _refresh_profile_button(self) -> None:
+        user = self.account_manager.get_active_user()
+        if user is None:
+            self.profile_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self.profile_btn.setText("")
+            self.profile_btn.setIcon(icon_user())
+            self.profile_btn.setProperty("signedIn", "false")
+            self.profile_btn.setToolTip("Browser Profile (Local Profile / Switch User)")
+        else:
+            self.profile_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            self.profile_btn.setText(user["initials"])
+            self.profile_btn.setProperty("signedIn", "true")
+            self.profile_btn.setToolTip(f"Profile: {user['name']} ({user['email']})")
+        self.profile_btn.style().unpolish(self.profile_btn)
+        self.profile_btn.style().polish(self.profile_btn)
+
+    def _open_account_dialog(self) -> None:
+        dlg = AccountDialog(self.account_manager, self)
+        dlg.account_switched.connect(self._on_account_switched)
+        dlg.exec()
+
+    def _on_account_switched(self) -> None:
+        """Reload isolated database, Chromium profile, and tabs when switching accounts."""
+        self.data_dir = self.account_manager.get_active_data_dir()
+        self.db = BrowserDatabase(self.data_dir / "browser.db")
+        self.ai_sidebar.db = self.db
+        self.ai_sidebar.mcp_client.db = self.db
+        self.ai_sidebar._clear_attached_page()
+
+        # Close existing tabs cleanly and reinitialize persistent profile for active user
+        while self.tabs.count() > 0:
+            self._destroy_tab_at(0)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+        self._init_persistent_profile()
+        self._refresh_profile_button()
+        self._refresh_bookmarks_bar()
+        self.add_new_tab(QUrl(HOME_URL), switch_to=True)
+
+        user = self.account_manager.get_active_user()
+        msg = f"Switched to {user['name']} ({user['email']})" if user else "Signed out (Guest profile)"
+        self._flash_status(msg, 3500)
+
+    # ------------------------------------------------------------------
+    # Bookmarks Bar & Chrome Tools
+    # ------------------------------------------------------------------
+    def _toggle_bookmarks_bar(self, checked: bool) -> None:
+        if checked:
+            self._refresh_bookmarks_bar()
+        self.bookmarks_bar.setVisible(checked)
+
+    def _refresh_bookmarks_bar(self) -> None:
+        while self.bookmarks_bar_layout.count():
+            item = self.bookmarks_bar_layout.takeAt(0)
+            if w := item.widget():
+                w.deleteLater()
+
+        bookmarks = self.db.get_bookmarks(limit=12)
+        if not bookmarks:
+            hint = QLabel("No bookmarks yet — press Cmd/Ctrl+D to save a page here.")
+            hint.setStyleSheet("color: #6B655B; font-size: 11px;")
+            self.bookmarks_bar_layout.addWidget(hint)
+            self.bookmarks_bar_layout.addStretch()
+            return
+
+        for bm in bookmarks:
+            title = (bm["title"] or bm["url"]).strip()
+            if len(title) > 20:
+                title = title[:19] + "…"
+            chip = QToolButton()
+            chip.setObjectName("BookmarkChipBtn")
+            chip.setText(title)
+            chip.setToolTip(bm["url"])
+            chip.clicked.connect(
+                lambda _c=False, u=bm["url"]: self.current_view().navigate_to(QUrl(u))
+                if self.current_view()
+                else None
+            )
+            self.bookmarks_bar_layout.addWidget(chip)
+        self.bookmarks_bar_layout.addStretch()
+
+    def _open_find_bar(self) -> None:
+        self.find_bar.show()
+        self.find_input.setFocus()
+        self.find_input.selectAll()
+
+    def _close_find_bar(self) -> None:
+        if not self.find_bar.isHidden():
+            self.find_bar.hide()
+            if view := self.current_view():
+                view.findText("")
+
+    def _find_in_page(self, forward: bool = True) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        query = self.find_input.text()
+        flags = QWebEnginePage.FindFlag(0)
+        if not forward:
+            flags |= QWebEnginePage.FindFlag.FindBackward
+        view.findText(query, flags)
+
+    def _adjust_zoom(self, delta: float) -> None:
+        if view := self.current_view():
+            new_zoom = max(0.25, min(3.0, view.zoomFactor() + delta))
+            view.setZoomFactor(new_zoom)
+            self._update_zoom_pill(new_zoom)
+            self._flash_status(f"Zoom: {int(round(new_zoom * 100))}%", 2000)
+
+    def _set_zoom(self, zoom: float) -> None:
+        if view := self.current_view():
+            view.setZoomFactor(zoom)
+            self._update_zoom_pill(zoom)
+            self._flash_status(f"Zoom: {int(round(zoom * 100))}%", 2000)
+
+    def _update_zoom_pill(self, zoom: float) -> None:
+        pct = int(round(zoom * 100))
+        if pct == 100:
+            self.omnibox_zoom_btn.hide()
+        else:
+            self.omnibox_zoom_btn.setText(f"{pct}%")
+            self.omnibox_zoom_btn.show()
+
+    def _refresh_omnibox_suggestions(self, _text: str) -> None:
+        items: list[str] = []
+        seen: set[str] = set()
+        for bm in self.db.get_bookmarks(limit=50):
+            u = bm["url"]
+            if u not in seen:
+                seen.add(u)
+                items.append(u)
+        if self.db.privacy.is_unlocked:
+            try:
+                for h in self.db.get_history(limit=60):
+                    u = h["url"]
+                    if u not in seen:
+                        seen.add(u)
+                        items.append(u)
+            except PermissionError:
+                pass
+        self._completer_model.setStringList(items)
+
+    def _toggle_reading_mode(self) -> None:
+        """Arc/Safari-style Paper Reader Mode converting clutter into warm parchment serif."""
+        view = self.current_view()
+        if not view or view.intended_url == HOME_URL:
+            return
+        js = """
+        (function() {
+          if (window.__retroReaderActive) {
+            window.location.reload();
+            return;
+          }
+          window.__retroReaderActive = true;
+          var root = document.querySelector('article, main, [role="main"]') || document.body;
+          var nodes = root.querySelectorAll('h1, h2, h3, p, blockquote, pre, ul, ol');
+          var title = document.title || '';
+          var wrap = document.createElement('div');
+          wrap.style.cssText = 'max-width:680px;margin:48px auto;padding:36px 42px;background:#FAF6EC;border:1.5px solid #2B2825;box-shadow:4px 4px 0 #C5BBA4;border-radius:6px;font-family:Georgia,serif;color:#2B2825;';
+          var h = document.createElement('h1');
+          h.textContent = title;
+          h.style.cssText = 'font-size:28px;line-height:1.25;margin-bottom:18px;border-bottom:1px solid #C6BCA6;padding-bottom:12px;';
+          wrap.appendChild(h);
+          nodes.forEach(function(el) {
+            if (el.innerText && el.innerText.trim().length > 0) {
+              var clone = el.cloneNode(true);
+              clone.style.cssText = 'margin:14px 0;font-size:17px;line-height:1.75;color:#2B2825;';
+              wrap.appendChild(clone);
+            }
+          });
+          document.body.innerHTML = '';
+          document.body.style.cssText = 'background:#EFE8D8;margin:0;padding:16px;';
