@@ -2269,3 +2269,277 @@ class BrowserWindow(QMainWindow):
             self.progress_bar.hide()
             self._update_url_bar_and_controls(view)
 
+        current_url = view.url().toString()
+        if view._suppress_next_error:
+            view._suppress_next_error = False
+            return
+
+        if not ok:
+            failed_url = view._pending_url or view.intended_url or current_url
+            view._pending_url = ""
+            if failed_url and not failed_url.startswith((HOME_URL, "data:", "about:")):
+                def _maybe_show_error(
+                    body_text: str,
+                    v=view,
+                    furl=failed_url,
+                    cur=current_url,
+                ) -> None:
+                    stripped = (body_text or "").strip()
+                    is_chromium_stub = (
+                        not stripped
+                        or "This site can’t be reached" in stripped
+                        or "This site can't be reached" in stripped
+                    )
+                    nav_did_not_commit = cur.rstrip("/") != furl.rstrip("/")
+                    if not nav_did_not_commit and not is_chromium_stub:
+                        return
+                    v.intended_url = furl
+                    v.is_showing_error = True
+                    v._suppress_next_error = True
+                    reason = v._last_cert_error or (
+                        "Could not load the requested address. Check your connection or verify the URL."
+                    )
+                    v.setHtml(build_error_html(furl, reason=reason), QUrl(furl))
+                    if v == self.current_view():
+                        self._update_url_bar_and_controls(v)
+
+                view.page().toPlainText(_maybe_show_error)
+            return
+
+        view._pending_url = ""
+        if current_url and not current_url.startswith("data:"):
+            view.intended_url = current_url
+
+        if (
+            not view.is_private
+            and current_url
+            and not current_url.startswith((HOME_URL, "about:", "data:", "view-source:"))
+        ):
+            title = view.title() or sanitize_url(current_url)
+            self.db.add_history(title=title, url=current_url)
+
+        if view == self.current_view():
+            self._update_bookmark_star(view)
+
+    def _on_certificate_error(
+        self, view: BrowserWebView, err: QWebEngineCertificateError
+    ) -> None:
+        """Handle untrusted TLS certificates safely with explicit per-session user consent."""
+        chain = err.certificateChain()
+        fps = [
+            bytes(cert.digest(QCryptographicHash.Algorithm.Sha256)).hex()
+            for cert in chain
+        ]
+
+        if any(fp in self._trusted_cert_fps for fp in fps):
+            err.acceptCertificate()
+            return
+
+        if not err.isOverridable() or not err.isMainFrame():
+            err.rejectCertificate()
+            return
+
+        if any(fp in self._declined_cert_fps for fp in fps):
+            view._last_cert_error = f"TLS certificate rejected: {err.description()}"
+            err.rejectCertificate()
+            return
+
+        leaf = chain[0] if chain else None
+        issuer = chain[-1] if chain else None
+        subj_name = leaf.subjectDisplayName() if leaf else err.url().host()
+        issuer_name = issuer.issuerDisplayName() if issuer else "Unknown Authority"
+        short_fp = fps[-1][:24] + "..." if fps else "unknown"
+
+        reply = QMessageBox.warning(
+            self,
+            "Untrusted Security Certificate",
+            f"The TLS certificate for {err.url().host()} is not in the default system trust store.\n\n"
+            f"Reason: {err.description()}\n"
+            f"Subject: {subj_name}\n"
+            f"Issuer: {issuer_name}\n"
+            f"CA SHA-256: {short_fp}\n\n"
+            "If you are on a trusted campus/corporate firewall (e.g. Sophos) or local dev server, "
+            "click Yes to trust this CA for the current session.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._trusted_cert_fps.update(fps)
+            err.acceptCertificate()
+        else:
+            self._declined_cert_fps.update(fps)
+            view._last_cert_error = (
+                f"Blocked untrusted TLS certificate ({issuer_name}): {err.description()}"
+            )
+            err.rejectCertificate()
+
+    def _on_current_tab_changed(self, _index: int) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        self._apply_tab_theme(view.is_private)
+        self._update_url_bar_and_controls(view)
+        self._update_zoom_pill(view.zoomFactor())
+        self._sync_vertical_tabs_list()
+        prefix = "Private • " if view.is_private and not (view.title() or "").startswith("Private") else ""
+        default_title = "Private Tab" if view.is_private else "New Tab"
+        self.setWindowTitle(f"{prefix}{view.title() or default_title}")
+        if view.is_loading:
+            self.reload_btn.setIcon(icon_stop())
+            self.progress_bar.show()
+        else:
+            fg = "#E7ECEB" if view.is_private else "#2B2825"
+            self.reload_btn.setIcon(icon_reload(fg))
+            self.progress_bar.hide()
+
+    def _apply_tab_theme(self, is_private: bool) -> None:
+        """Switch browser chrome seamlessly between retro paper and dark obsidian-lavender private mode."""
+        flag = "true" if is_private else "false"
+        targets = (
+            self,
+            self.tab_strip,
+            self.tab_bar,
+            self.new_tab_btn,
+            self.nav_bar,
+            self.omnibox_frame,
+            self.url_bar,
+            self.vertical_rail,
+            self.vertical_tabs_list,
+            self.vertical_tabs_btn,
+            self.split_btn,
+            self.reader_btn,
+            self.back_btn,
+            self.forward_btn,
+            self.reload_btn,
+            self.home_btn,
+            self.bookmark_star_btn,
+            self.downloads_btn,
+            self.security_btn,
+            self.ai_toggle_btn,
+            self.profile_btn,
+            self.menu_btn,
+        )
+        for widget in targets:
+            if widget.property("privateMode") != flag:
+                widget.setProperty("privateMode", flag)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+
+        self.omnibox_private_pill.setVisible(is_private)
+
+        fg = "#EAE7F2" if is_private else "#2B2825"
+        muted = "#9A98AC" if is_private else "#4E4942"
+        self.back_btn.setIcon(icon_back(fg))
+        self.forward_btn.setIcon(icon_forward(fg))
+        self.home_btn.setIcon(icon_home(fg))
+        self.downloads_btn.setIcon(icon_download(fg))
+        self.vertical_tabs_btn.setIcon(icon_vertical_tabs(fg))
+        self.split_btn.setIcon(icon_split(fg))
+        self.reader_btn.setIcon(icon_reader("#BEB5E8" if is_private else "#6B655B"))
+        self.menu_btn.setIcon(icon_menu(fg))
+        self.ai_toggle_btn.setIcon(icon_leo_ai(self.ai_toggle_btn.isChecked(), fg))
+        self.new_tab_btn.setIcon(icon_plus(muted))
+        if self.account_manager.get_active_user() is None:
+            self.profile_btn.setIcon(icon_user(fg))
+
+        close_color = "#9A98AC" if is_private else "#6B655B"
+        for i in range(self.tab_bar.count()):
+            btn = self.tab_bar.tabButton(i, QTabBar.ButtonPosition.RightSide)
+            if isinstance(btn, QToolButton):
+                btn.setIcon(icon_stop(close_color))
+
+        if sys.platform == "darwin" and self._mac_titlebar_styled:
+            rgb = (26, 27, 34) if is_private else (222, 213, 194)
+            self._set_macos_titlebar_rgb(*rgb)
+
+    def _update_url_bar_and_controls(self, view: BrowserWebView) -> None:
+        display_url = view.intended_url if view.is_showing_error else view.url().toString()
+        if not display_url or display_url == HOME_URL or display_url.startswith("data:"):
+            self.url_bar.setText("")
+            self.omnibox_lead_icon.setPixmap(icon_search().pixmap(15, 15))
+        else:
+            self.url_bar.setText(display_url)
+            self.url_bar.setCursorPosition(0)
+            is_https = display_url.startswith("https://")
+            lock_color = "#3E756E" if is_https else "#C9533B"
+            self.omnibox_lead_icon.setPixmap(icon_lock(lock_color).pixmap(15, 15))
+
+        self.back_btn.setEnabled(view.history().canGoBack())
+        self.forward_btn.setEnabled(view.history().canGoForward())
+        self._update_bookmark_star(view)
+
+    def _update_bookmark_star(self, view: BrowserWebView) -> None:
+        url_str = view.url().toString()
+        bookmarked = self.db.is_bookmarked(url_str)
+        self.bookmark_star_btn.setIcon(icon_star(bookmarked))
+
+    # ------------------------------------------------------------------
+    # Navigation & Toolbar Actions
+    # ------------------------------------------------------------------
+    def _navigate_from_url_bar(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        target = parse_smart_input(self.url_bar.text(), self.search_engine)
+        view.navigate_to(target)
+
+    def _go_back(self) -> None:
+        view = self.current_view()
+        if view and view.history().canGoBack():
+            view.back()
+
+    def _go_forward(self) -> None:
+        view = self.current_view()
+        if view and view.history().canGoForward():
+            view.forward()
+
+    def _reload_or_stop(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        if view.is_loading:
+            view.stop()
+        else:
+            view.reload_current()
+
+    def _go_home(self) -> None:
+        view = self.current_view()
+        if view:
+            view.navigate_to(QUrl(HOME_URL))
+
+    def _focus_url_bar(self) -> None:
+        self.url_bar.setFocus()
+        self.url_bar.selectAll()
+
+    def _toggle_current_bookmark(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        if view.is_private:
+            self._flash_status("Bookmarks are disabled in Private tabs.", 2500)
+            return
+        url_str = view.url().toString()
+        if not url_str or url_str.startswith((HOME_URL, "about:", "data:")):
+            self._flash_status("Built-in start page cannot be bookmarked.", 2500)
+            return
+        title = view.title() or sanitize_url(url_str)
+        added = self.db.toggle_bookmark(title=title, url=url_str)
+        self._update_bookmark_star(view)
+        if self.bookmarks_bar.isVisible():
+            self._refresh_bookmarks_bar()
+        self._flash_status(
+            f"Bookmarked: {title}" if added else f"Removed bookmark: {title}", 2500
+        )
+
+    def _open_history_dialog(self) -> None:
+        if not ensure_history_unlocked(self.db, self):
+            return
+        dialog = HistoryDialog(self.db, self)
+        dialog.open_url_requested.connect(
+            lambda url: self.add_new_tab(QUrl(url), switch_to=True)
+        )
+        dialog.exec()
+
+    def _open_bookmarks_dialog(self) -> None:
+        dialog = BookmarksDialog(self.db, self)
+        dialog.open_url_requested.connect(
