@@ -2543,3 +2543,195 @@ class BrowserWindow(QMainWindow):
     def _open_bookmarks_dialog(self) -> None:
         dialog = BookmarksDialog(self.db, self)
         dialog.open_url_requested.connect(
+            lambda url: self.add_new_tab(QUrl(url), switch_to=True)
+        )
+        dialog.bookmarks_changed.connect(self._on_bookmarks_updated)
+        dialog.exec()
+
+    def _on_bookmarks_updated(self) -> None:
+        if view := self.current_view():
+            self._update_bookmark_star(view)
+        if self.bookmarks_bar.isVisible():
+            self._refresh_bookmarks_bar()
+
+    def _open_security_dialog(self) -> None:
+        dialog = SecurityDialog(
+            db=self.db,
+            clear_all_data_callback=self.clear_all_browsing_data,
+            parent=self,
+        )
+        dialog.exec()
+
+    def _open_downloads_dialog(self) -> None:
+        dialog = DownloadsDialog(self._download_history, self)
+        dialog.exec()
+
+    def clear_all_browsing_data(self) -> None:
+        """Wipe history, persistent & private cookies, HTTP cache, and AI tab context."""
+        self.db.clear_history()
+        self.profile.clearHttpCache()
+        self.profile.cookieStore().deleteAllCookies()
+        self.private_profile.cookieStore().deleteAllCookies()
+        self.ai_sidebar.mcp_client.cleanup_sensitive_files()
+        self.ai_sidebar._clear_attached_page()
+        self._flash_status("All browsing history, cookies, and cache cleared.", 4000)
+
+    # ------------------------------------------------------------------
+    # Download Handling
+    # ------------------------------------------------------------------
+    def _on_download_requested(self, download: QWebEngineDownloadRequest) -> None:
+        downloads_dir = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DownloadLocation
+        )
+        raw_name = Path(download.suggestedFileName() or "download").name
+        default_path = str(Path(downloads_dir) / raw_name) if downloads_dir else raw_name
+
+        save_path, _ = QFileDialog.getSaveFileName(self, "Save File", default_path)
+        if not save_path:
+            download.cancel()
+            return
+
+        target = Path(save_path)
+        download.setDownloadDirectory(str(target.parent))
+        download.setDownloadFileName(target.name)
+
+        dl_id = download.id()
+        self._active_downloads[dl_id] = download
+        record = {"id": dl_id, "filename": target.name, "path": str(target), "status": "Downloading..."}
+        self._download_history.append(record)
+
+        download.receivedBytesChanged.connect(
+            lambda d=download: self._update_download_status(d)
+        )
+        download.stateChanged.connect(
+            lambda _state, d=download, r=record: self._on_download_state_changed(d, r)
+        )
+
+        download.accept()
+        self.status_bar.show()
+        self.download_status_label.setText(f"Downloading {target.name}...")
+
+    def _update_download_status(self, download: QWebEngineDownloadRequest) -> None:
+        total = download.totalBytes()
+        received = download.receivedBytes()
+        name = download.downloadFileName()
+        if total > 0:
+            pct = int((received / total) * 100)
+            self.download_status_label.setText(f"Downloading {name}: {pct}%")
+        else:
+            kb = received // 1024
+            self.download_status_label.setText(f"Downloading {name}: {kb} KB")
+
+    def _on_download_state_changed(
+        self, download: QWebEngineDownloadRequest, record: dict[str, Any]
+    ) -> None:
+        state = download.state()
+        name = download.downloadFileName()
+        if state == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+            record["status"] = "Completed"
+            self.download_status_label.setText(f"Downloaded: {name}")
+            self._flash_status(f"Saved {name}", 4000)
+            self._active_downloads.pop(download.id(), None)
+        elif state in (
+            QWebEngineDownloadRequest.DownloadState.DownloadCancelled,
+            QWebEngineDownloadRequest.DownloadState.DownloadInterrupted,
+        ):
+            record["status"] = "Cancelled / Failed"
+            self.download_status_label.setText(f"Download failed/cancelled: {name}")
+            self._active_downloads.pop(download.id(), None)
+
+    # ------------------------------------------------------------------
+    # AI & MCP Context Extraction (Safe GUI-thread callback)
+    # ------------------------------------------------------------------
+    def extract_current_page_context(self, callback: Callable[[dict], None]) -> None:
+        """Asynchronously extract title, sanitized URL, and plain text from the active tab."""
+        view = self.current_view()
+        if not view:
+            callback({"title": "", "url": "", "text": "No active tab."})
+            return
+
+        url_str = sanitize_url(view.url().toString())
+        title = view.title() or url_str
+
+        def _on_text_ready(plain_text: str) -> None:
+            cleaned = (plain_text or "").strip()
+            if len(cleaned) > 12000:
+                cleaned = cleaned[:12000] + "\n\n[Truncated for local context window]"
+            callback({"title": title, "url": url_str, "text": cleaned})
+
+        view.page().toPlainText(_on_text_ready)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if sys.platform == "darwin" and not self._mac_titlebar_styled:
+            self._mac_titlebar_styled = True
+            self._apply_macos_unified_titlebar()
+
+    def _apply_macos_unified_titlebar(self) -> None:
+        """Integrate macOS traffic lights seamlessly into the top tab strip."""
+        try:
+            objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+            def _send(obj, sel_name, restype=ctypes.c_void_p, argtypes=(), *args):
+                sel = objc.sel_registerName(sel_name.encode())
+                fn = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(
+                    ("objc_msgSend", objc)
+                )
+                return fn(obj, sel, *args)
+
+            ns_view = int(self.winId())
+            ns_win = _send(ns_view, "window")
+            if not ns_win:
+                return
+            mask = _send(ns_win, "styleMask", ctypes.c_ulong)
+            _send(ns_win, "setStyleMask:", ctypes.c_void_p, (ctypes.c_ulong,), mask | (1 << 15))
+            _send(ns_win, "setTitlebarAppearsTransparent:", ctypes.c_void_p, (ctypes.c_bool,), True)
+            _send(ns_win, "setTitleVisibility:", ctypes.c_void_p, (ctypes.c_long,), 1)
+            self._set_macos_titlebar_rgb(222, 213, 194)
+        except Exception:
+            pass
+
+    def _set_macos_titlebar_rgb(self, r: int, g: int, b: int) -> None:
+        try:
+            objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+            def _send(obj, sel_name, restype=ctypes.c_void_p, argtypes=(), *args):
+                sel = objc.sel_registerName(sel_name.encode())
+                fn = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(
+                    ("objc_msgSend", objc)
+                )
+                return fn(obj, sel, *args)
+
+            ns_win = _send(int(self.winId()), "window")
+            if not ns_win:
+                return
+            ns_color_cls = objc.objc_getClass(b"NSColor")
+            color = _send(
+                ns_color_cls,
+                "colorWithRed:green:blue:alpha:",
+                ctypes.c_void_p,
+                (ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double),
+                r / 255.0,
+                g / 255.0,
+                b / 255.0,
+                1.0,
+            )
+            _send(ns_win, "setBackgroundColor:", ctypes.c_void_p, (ctypes.c_void_p,), color)
+        except Exception:
+            pass
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        """Cleanly shut down AI threads, clear temporary context, and destroy tabs."""
+        self.ai_sidebar.shutdown()
+        while self.tabs.count() > 0:
+            self._destroy_tab_at(0)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        super().closeEvent(event)
