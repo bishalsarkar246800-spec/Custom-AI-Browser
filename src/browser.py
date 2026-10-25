@@ -1913,3 +1913,359 @@ class BrowserWindow(QMainWindow):
           });
           document.body.innerHTML = '';
           document.body.style.cssText = 'background:#EFE8D8;margin:0;padding:16px;';
+          document.body.appendChild(wrap);
+        })();
+        """
+        view.page().runJavaScript(js)
+        self._flash_status("Toggled Paper Reading Mode", 2000)
+
+    def _toggle_split_view(self) -> None:
+        """Split current tab side-by-side (Arc / Zen style) or close secondary split pane."""
+        idx = self.tabs.currentIndex()
+        container = self.tabs.container_at(idx)
+        if container is None:
+            return
+        if container.secondary_view is not None:
+            sec = container.remove_secondary()
+            if sec is not None:
+                sec.stop()
+                p = sec.page()
+                if p is not None:
+                    p.deleteLater()
+                sec.deleteLater()
+            self._flash_status("Closed Split View", 2000)
+            return
+
+        is_priv = container.primary_view.is_private
+        prof = self.private_profile if is_priv else self.profile
+        sec_view = self._create_configured_view(prof, is_private=is_priv, parent=container)
+        container.set_secondary(sec_view)
+        sec_view.navigate_to(QUrl(HOME_URL))
+        self._flash_status("Opened Split View (click Split again to close)", 2500)
+
+    def _toggle_vertical_tabs(self, checked: bool) -> None:
+        self.tab_strip.setVisible(not checked)
+        self.vertical_rail.setVisible(checked)
+        if checked:
+            self._sync_vertical_tabs_list()
+
+    def _sync_vertical_tabs_list(self) -> None:
+        if not hasattr(self, "vertical_tabs_list"):
+            return
+        self.vertical_tabs_list.blockSignals(True)
+        self.vertical_tabs_list.clear()
+        for i in range(self.tab_bar.count()):
+            tip = self.tab_bar.tabToolTip(i) or self.tab_bar.tabText(i) or "New Tab"
+            item = QListWidgetItem(tip)
+            icon = self.tab_bar.tabIcon(i)
+            if not icon.isNull():
+                item.setIcon(icon)
+            self.vertical_tabs_list.addItem(item)
+        cur = self.tab_bar.currentIndex()
+        if 0 <= cur < self.vertical_tabs_list.count():
+            self.vertical_tabs_list.setCurrentRow(cur)
+        self.vertical_tabs_list.blockSignals(False)
+
+    def _on_vertical_tab_selected(self, row: int) -> None:
+        if 0 <= row < self.tabs.count() and row != self.tabs.currentIndex():
+            self.tabs.setCurrentIndex(row)
+
+    def _close_all_private_tabs(self) -> None:
+        for i in range(self.tabs.count() - 1, -1, -1):
+            c = self.tabs.container_at(i)
+            if c and c.primary_view.is_private:
+                self.close_tab(i)
+        self._flash_status("Closed all Private tabs", 2500)
+
+    def _open_command_palette(self) -> None:
+        commands: list[tuple[str, Callable[[], None]]] = [
+            ("Tab: New Tab (Cmd+T)", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True)),
+            ("Tab: New Private Tab (Cmd+Shift+N)", lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)),
+            ("Tab: Reopen Closed Tab (Cmd+Shift+T)", self._reopen_closed_tab),
+            ("Tab: Close All Private Tabs", self._close_all_private_tabs),
+            ("View: Toggle Paper Reading Mode", self._toggle_reading_mode),
+            ("View: Toggle Split View (Cmd+\\)", self._toggle_split_view),
+            ("View: Toggle Vertical Tabs Rail (Cmd+Shift+S)", lambda: self.vertical_tabs_btn.toggle()),
+            ("View: Toggle Bookmarks Bar (Cmd+Shift+O)", lambda: self.bookmarks_bar_act.toggle()),
+            ("View: Developer Tools (F12)", self._toggle_devtools),
+            ("AI: Toggle Local AI Assistant (Cmd+I)", lambda: self.ai_toggle_btn.toggle()),
+            ("Page: Find in Page (Cmd+F)", self._open_find_bar),
+            ("Page: Save as PDF (Cmd+P)", self._save_page_as_pdf),
+            ("Page: Reset Zoom 100% (Cmd+0)", lambda: self._set_zoom(1.0)),
+            ("Tools: History (Cmd+Y)", self._open_history_dialog),
+            ("Tools: Bookmarks (Cmd+Shift+B)", self._open_bookmarks_dialog),
+            ("Tools: Downloads (Cmd+J)", self._open_downloads_dialog),
+            ("Tools: Privacy & Security Shields", self._open_security_dialog),
+            ("Profile: Switch / Sign In / Sign Up", self._open_account_dialog),
+        ]
+        for i in range(self.tab_bar.count()):
+            title = self.tab_bar.tabToolTip(i) or self.tab_bar.tabText(i)
+            commands.append((f"Switch Tab: {title}", lambda idx=i: self.tabs.setCurrentIndex(idx)))
+        for bm in self.db.get_bookmarks(limit=25):
+            commands.append((f"Bookmark: {bm['title']} — {bm['url']}", lambda u=bm["url"]: self.add_new_tab(QUrl(u), switch_to=True)))
+
+        palette = CommandPalette(commands, self)
+        geo = self.geometry()
+        palette.move(geo.x() + (geo.width() - palette.width()) // 2, geo.y() + 88)
+        palette.exec()
+
+    def _save_page_as_pdf(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        default_name = str(Path(docs) / "page.pdf") if docs else "page.pdf"
+        out_path, _ = QFileDialog.getSaveFileName(self, "Save Page as PDF", default_name, "PDF (*.pdf)")
+        if out_path:
+            view.page().printToPdf(out_path)
+            self._flash_status(f"Saved PDF: {Path(out_path).name}", 3000)
+
+    def _toggle_devtools(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        if self.devtools_dock.isVisible():
+            self.devtools_dock.hide()
+            view.page().setDevToolsPage(None)
+        else:
+            view.page().setDevToolsPage(self.devtools_view.page())
+            self.devtools_dock.show()
+
+    def _view_page_source(self) -> None:
+        view = self.current_view()
+        if not view:
+            return
+        url_str = view.url().toString()
+        if url_str.startswith(("http://", "https://")):
+            self.add_new_tab(QUrl(f"view-source:{url_str}"), switch_to=True, is_private=view.is_private)
+
+    def _toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def _reopen_closed_tab(self) -> None:
+        if not self._closed_tabs_stack:
+            return
+        url_str = self._closed_tabs_stack.pop()
+        self.add_new_tab(QUrl(url_str), switch_to=True)
+
+    def _on_tab_context_menu(self, pos: QPoint) -> None:
+        idx = self.tab_bar.tabAt(pos)
+        if idx == -1:
+            return
+        menu = QMenu(self)
+        new_act = QAction("New Tab", self)
+        new_act.triggered.connect(lambda: self.add_new_tab(QUrl(HOME_URL), switch_to=True))
+        dup_act = QAction("Duplicate Tab", self)
+        dup_act.triggered.connect(lambda: self._duplicate_tab(idx))
+        rel_act = QAction("Reload Tab", self)
+        rel_act.triggered.connect(lambda: self.tabs.widget(idx).reload_current() if isinstance(self.tabs.widget(idx), BrowserWebView) else None)
+        cls_act = QAction("Close Tab", self)
+        cls_act.triggered.connect(lambda: self.close_tab(idx))
+        cls_other_act = QAction("Close Other Tabs", self)
+        cls_other_act.triggered.connect(lambda: self._close_other_tabs(idx))
+        menu.addAction(new_act)
+        menu.addAction(dup_act)
+        menu.addAction(rel_act)
+        menu.addSeparator()
+        menu.addAction(cls_act)
+        menu.addAction(cls_other_act)
+        menu.exec(self.tab_bar.mapToGlobal(pos))
+
+    def _duplicate_tab(self, index: int) -> None:
+        w = self.tabs.widget(index)
+        if isinstance(w, BrowserWebView):
+            target = QUrl(w.intended_url or HOME_URL)
+            self.add_new_tab(target, switch_to=True, is_private=w.is_private)
+
+    def _close_other_tabs(self, keep_index: int) -> None:
+        keep_widget = self.tabs.widget(keep_index)
+        for i in range(self.tabs.count() - 1, -1, -1):
+            if self.tabs.widget(i) is not keep_widget:
+                self.close_tab(i)
+
+    def _flash_status(self, message: str, timeout_ms: int = 3000) -> None:
+        self.status_bar.show()
+        self.status_bar.showMessage(message, timeout_ms)
+        QTimer.singleShot(
+            timeout_ms + 100,
+            lambda: self.status_bar.hide()
+            if not self._active_downloads and not self.status_bar.currentMessage()
+            else None,
+        )
+
+    # ------------------------------------------------------------------
+    # Sidebar & Search Engine Toggles
+    # ------------------------------------------------------------------
+    def _toggle_search_engine(self) -> None:
+        if self.search_engine == "google":
+            self.search_engine = "duckduckgo"
+            self.url_bar.setPlaceholderText("Search DuckDuckGo or type a URL")
+            self.search_engine_act.setText("Search Engine: DuckDuckGo (switch to Google)")
+        else:
+            self.search_engine = "google"
+            self.url_bar.setPlaceholderText("Search Google or type a URL")
+            self.search_engine_act.setText("Search Engine: Google (switch to DuckDuckGo)")
+
+    def _sync_ai_toggle_button(self, visible: bool) -> None:
+        self.ai_toggle_btn.blockSignals(True)
+        self.ai_toggle_btn.setChecked(visible)
+        view = self.current_view()
+        fg = "#E7ECEB" if (view and view.is_private) else "#2B2825"
+        self.ai_toggle_btn.setIcon(icon_leo_ai(visible, fg))
+        self.ai_toggle_btn.blockSignals(False)
+
+    def _toggle_ai_sidebar(self, checked: bool) -> None:
+        self.ai_dock.setVisible(checked)
+        view = self.current_view()
+        fg = "#E7ECEB" if (view and view.is_private) else "#2B2825"
+        self.ai_toggle_btn.setIcon(icon_leo_ai(checked, fg))
+
+    # ------------------------------------------------------------------
+    # Tab Management
+    # ------------------------------------------------------------------
+    def _create_configured_view(
+        self,
+        profile: QWebEngineProfile,
+        is_private: bool = False,
+        parent=None,
+    ) -> BrowserWebView:
+        view = BrowserWebView(
+            profile=profile,
+            create_tab_callback=lambda priv: self.add_new_tab(None, switch_to=True, is_private=priv),
+            search_engine_getter=lambda: self.search_engine,
+            is_private=is_private,
+            parent=parent or self.tabs,
+        )
+        view.page().certificateError.connect(
+            lambda err, v=view: self._on_certificate_error(v, err)
+        )
+        view.titleChanged.connect(lambda title, v=view: self._on_title_changed(v, title))
+        view.iconChanged.connect(lambda icon, v=view: self._on_icon_changed(v, icon))
+        view.urlChanged.connect(lambda url, v=view: self._on_url_changed(v, url))
+        view.loadStarted.connect(lambda v=view: self._on_load_started(v))
+        view.loadProgress.connect(lambda p, v=view: self._on_load_progress(v, p))
+        view.loadFinished.connect(lambda ok, v=view: self._on_load_finished(v, ok))
+        return view
+
+    def add_new_tab(
+        self,
+        qurl: QUrl | None = None,
+        switch_to: bool = True,
+        is_private: bool = False,
+    ) -> BrowserWebView:
+        """Create and register a new browser tab (standard or private off-the-record)."""
+        active_profile = self.private_profile if is_private else self.profile
+        view = self._create_configured_view(active_profile, is_private=is_private)
+
+        initial_label = "Private Tab" if is_private else "New Tab"
+        idx = self.tabs.addTab(view, initial_label)
+        if is_private:
+            self.tabs.setTabIcon(idx, icon_private("#9A8FD0"))
+
+        if qurl is not None:
+            view.navigate_to(qurl)
+
+        if switch_to:
+            self.tabs.setCurrentIndex(idx)
+
+        return view
+
+    def _destroy_tab_at(self, index: int) -> None:
+        container = self.tabs.container_at(index)
+        self.tabs.removeTab(index)
+        if container is not None:
+            for view in container.views():
+                view.stop()
+                page = view.page()
+                view.setParent(None)
+                if page is not None:
+                    page.deleteLater()
+                view.deleteLater()
+            container.deleteLater()
+
+    def close_tab(self, index: int) -> None:
+        """Close tab cleanly and release Chromium WebEngine resources."""
+        if index < 0 or index >= self.tabs.count():
+            return
+
+        if self.tabs.count() == 1:
+            view = self.current_view()
+            if view:
+                view.navigate_to(QUrl(HOME_URL))
+            return
+
+        widget = self.tabs.widget(index)
+        if isinstance(widget, BrowserWebView):
+            if not widget.is_private and widget.intended_url not in ("", HOME_URL):
+                self._closed_tabs_stack.append(widget.intended_url)
+
+        self._destroy_tab_at(index)
+
+    def current_view(self) -> BrowserWebView | None:
+        widget = self.tabs.currentWidget()
+        return widget if isinstance(widget, BrowserWebView) else None
+
+    @staticmethod
+    def _truncate_title(title: str, max_len: int = 24) -> str:
+        clean = (title or "New Tab").strip()
+        if len(clean) > max_len:
+            return clean[: max_len - 1] + "…"
+        return clean
+
+    # ------------------------------------------------------------------
+    # WebView Signal Handlers
+    # ------------------------------------------------------------------
+    def _on_title_changed(self, view: BrowserWebView, title: str) -> None:
+        idx = self.tabs.indexOf(view)
+        if idx == -1:
+            return
+        prefix = "Private • " if view.is_private and not (title or "").startswith("Private") else ""
+        display_title = f"{prefix}{title or 'New Tab'}"
+        self.tabs.setTabText(idx, self._truncate_title(display_title))
+        self.tabs.setTabToolTip(idx, display_title)
+        if view == self.current_view():
+            self.setWindowTitle(display_title)
+
+    def _on_icon_changed(self, view: BrowserWebView, icon: QIcon) -> None:
+        idx = self.tabs.indexOf(view)
+        if idx != -1:
+            if view.is_private and icon.isNull():
+                self.tabs.setTabIcon(idx, icon_private("#9A8FD0"))
+            else:
+                self.tabs.setTabIcon(idx, icon)
+
+    def _on_url_changed(self, view: BrowserWebView, qurl: QUrl) -> None:
+        url_str = qurl.toString()
+        if (
+            url_str
+            and not url_str.startswith("data:")
+            and not view.is_showing_error
+            and (not view._pending_url or url_str == view._pending_url)
+        ):
+            view.intended_url = url_str
+
+        if view == self.current_view():
+            self._update_url_bar_and_controls(view)
+
+    def _on_load_started(self, view: BrowserWebView) -> None:
+        view.is_loading = True
+        if view == self.current_view():
+            self.reload_btn.setIcon(icon_stop())
+            self.progress_bar.setValue(8)
+            self.progress_bar.show()
+
+    def _on_load_progress(self, view: BrowserWebView, progress: int) -> None:
+        if view == self.current_view():
+            self.progress_bar.setValue(max(5, progress))
+
+    def _on_load_finished(self, view: BrowserWebView, ok: bool) -> None:
+        view.is_loading = False
+        if view == self.current_view():
+            fg = "#E7ECEB" if view.is_private else "#2B2825"
+            self.reload_btn.setIcon(icon_reload(fg))
+            self.progress_bar.hide()
+            self._update_url_bar_and_controls(view)
+
