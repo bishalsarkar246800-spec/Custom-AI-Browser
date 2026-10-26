@@ -229,3 +229,81 @@ class TestBrowserWindowGUI(unittest.TestCase):
             priv_popup.setHtml("<html><head><title>SecTest</title></head><body><h1>Secure View</h1></body></html>")
             QTimer.singleShot(400, loop.quit)
             loop.exec()
+
+            extracted: list[dict] = []
+            window.extract_current_page_context(lambda ctx: (extracted.append(ctx), loop.quit()))
+            QTimer.singleShot(2000, loop.quit)
+            loop.exec()
+            self.assertTrue(extracted)
+            self.assertIn("Secure View", extracted[0]["text"])
+
+            # Test error page fallback
+            err_view = window.tabs.widget(0)
+            err_view.navigate_to(QUrl("http://127.0.0.1:59999"))
+            QTimer.singleShot(1500, loop.quit)
+            loop.exec()
+            self.assertEqual(err_view.intended_url, "http://127.0.0.1:59999")
+            self.assertTrue(err_view.is_showing_error)
+
+            # Verify switching to Private Tab clears URL bar & updates window title cleanly
+            window.tabs.setCurrentIndex(0)
+            QTimer.singleShot(100, loop.quit)
+            loop.exec()
+            self.assertEqual(window.url_bar.text(), "http://127.0.0.1:59999")
+
+            clean_priv = window.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)
+            QTimer.singleShot(200, loop.quit)
+            loop.exec()
+            self.assertIs(window.current_view(), clean_priv)
+            self.assertEqual(window.url_bar.text(), "")
+            self.assertIn("Private", window.windowTitle())
+
+            # Test Find bar, Zoom, Bookmarks bar, and Reopen Closed Tab
+            window._open_find_bar()
+            self.assertFalse(window.find_bar.isHidden())
+            window._close_find_bar()
+            self.assertTrue(window.find_bar.isHidden())
+
+            window._adjust_zoom(0.2)
+            self.assertAlmostEqual(clean_priv.zoomFactor(), 1.2, places=2)
+            self.assertFalse(window.omnibox_zoom_btn.isHidden())
+            self.assertEqual(window.omnibox_zoom_btn.text(), "120%")
+            window._set_zoom(1.0)
+            self.assertAlmostEqual(clean_priv.zoomFactor(), 1.0, places=2)
+            self.assertTrue(window.omnibox_zoom_btn.isHidden())
+
+            # Test Private pill, Split View, and Vertical Tabs rail
+            self.assertFalse(window.omnibox_private_pill.isHidden())
+            window._toggle_split_view()
+            c = window.tabs.container_at(window.tabs.currentIndex())
+            self.assertIsNotNone(c)
+            self.assertIsNotNone(c.secondary_view)
+            window._toggle_split_view()
+            self.assertIsNone(c.secondary_view)
+
+            window.vertical_tabs_btn.setChecked(True)
+            self.assertFalse(window.vertical_rail.isHidden())
+            self.assertTrue(window.tab_strip.isHidden())
+            window.vertical_tabs_btn.setChecked(False)
+            self.assertTrue(window.vertical_rail.isHidden())
+            self.assertFalse(window.tab_strip.isHidden())
+
+            window._toggle_bookmarks_bar(True)
+            self.assertFalse(window.bookmarks_bar.isHidden())
+            window._toggle_bookmarks_bar(False)
+            self.assertTrue(window.bookmarks_bar.isHidden())
+
+            # Test Cmd+Shift+T Reopen Closed Tab shortcut via ApplicationShortcut
+            window._closed_tabs_stack.append("https://example.org")
+            reopen_acts = [a for a in window.actions() if a.shortcut() == QKeySequence("Ctrl+Shift+T")]
+            self.assertEqual(len(reopen_acts), 1)
+            reopen_acts[0].trigger()
+            QTimer.singleShot(150, loop.quit)
+            loop.exec()
+            self.assertTrue(window.current_view().intended_url.startswith("https://example.org"))
+        finally:
+            window.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
