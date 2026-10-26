@@ -84,3 +84,71 @@ class TestEncryptedDatabaseAndPermissions(unittest.TestCase):
             db = BrowserDatabase(db_path)
 
             # Check owner-only permissions (0700 dir, 0600 db)
+            self.assertEqual(stat.S_IMODE(data_dir.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+
+            db.add_history("Secret Bank", "https://bank.example.com/?token=secret999")
+            # Enable passcode & encrypt history at rest
+            db.privacy.set_passcode("MyStrongPass123")
+            db.migrate_history_encryption()
+
+            # Verify raw SQLite rows contain ciphertext, NOT plaintext
+            conn = sqlite3.connect(db_path)
+            raw_row = conn.execute("SELECT title, url FROM history").fetchone()
+            conn.close()
+            self.assertTrue(raw_row[0].startswith("enc:v1:"))
+            self.assertTrue(raw_row[1].startswith("enc:v1:"))
+            self.assertNotIn("Secret Bank", raw_row[0])
+            self.assertNotIn("bank.example.com", raw_row[1])
+
+            # Lock history and ensure access is blocked
+            db.privacy.lock()
+            with self.assertRaises(PermissionError):
+                db.get_history()
+
+            # Wrong passcode rejected
+            self.assertFalse(db.privacy.verify_and_unlock("wrong"))
+            # Correct passcode unlocks & decrypts
+            self.assertTrue(db.privacy.verify_and_unlock("MyStrongPass123"))
+            rows = db.get_history()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["title"], "Secret Bank")
+            self.assertNotIn("secret999", rows[0]["url"])
+
+
+class TestMCPBridgeSecurity(unittest.TestCase):
+    def test_stdio_mcp_tools_and_locked_history_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            db = BrowserDatabase(tmp_dir / "browser.db")
+            db.add_history("Private Page", "https://private.example.com")
+            db.privacy.set_passcode("pass1234")
+            db.migrate_history_encryption()
+            db.privacy.lock()
+
+            opened_urls: list[str] = []
+            client = BrowserMCPClient(
+                base_dir=PROJECT_ROOT,
+                db=db,
+                open_tab_callback=lambda url: opened_urls.append(url),
+            )
+
+            schemas = client.get_ollama_tool_schemas()
+            tool_names = {t["function"]["name"] for t in schemas}
+            self.assertIn("get_current_page_text", tool_names)
+            self.assertIn("open_new_tab", tool_names)
+
+            # History locked -> MCP search_history refuses
+            hist_res = json.loads(client.execute_tool("search_history", {"query": ""}))
+            self.assertEqual(hist_res["status"], "locked")
+
+            # Dangerous schemes blocked in open_new_tab
+            js_res = json.loads(client.execute_tool("open_new_tab", {"url": "javascript:alert(1)"}))
+            self.assertEqual(js_res["status"], "blocked")
+            file_res = json.loads(client.execute_tool("open_new_tab", {"url": "file:///etc/passwd"}))
+            self.assertEqual(file_res["status"], "blocked")
+
+            # Valid HTTPS URL allowed
+            ok_res = json.loads(client.execute_tool("open_new_tab", {"url": "https://example.com"}))
+            self.assertEqual(ok_res["status"], "opened")
+            self.assertEqual(opened_urls, ["https://example.com"])
