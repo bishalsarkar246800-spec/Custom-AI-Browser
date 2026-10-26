@@ -152,3 +152,80 @@ class TestMCPBridgeSecurity(unittest.TestCase):
             ok_res = json.loads(client.execute_tool("open_new_tab", {"url": "https://example.com"}))
             self.assertEqual(ok_res["status"], "opened")
             self.assertEqual(opened_urls, ["https://example.com"])
+
+
+class TestAccountsAndIsolation(unittest.TestCase):
+    def test_signup_signin_signout_and_profile_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = AccountManager(Path(tmp) / "data")
+            self.assertIsNone(mgr.get_active_user())
+
+            user = mgr.sign_up("Bishal Sarkar", "bishal@example.com", "StrongPass99")
+            self.assertEqual(user["initials"], "BS")
+            user_dir = mgr.get_active_data_dir()
+            self.assertIn("profiles", str(user_dir))
+            self.assertEqual(stat.S_IMODE(mgr.accounts_file.stat().st_mode), 0o600)
+            self.assertNotIn("StrongPass99", mgr.accounts_file.read_text(encoding="utf-8"))
+
+            with self.assertRaises(ValueError):
+                mgr.sign_up("Dup", "bishal@example.com", "OtherPass99")
+
+            mgr.sign_out()
+            self.assertIsNone(mgr.get_active_user())
+
+            with self.assertRaises(ValueError):
+                mgr.sign_in("bishal@example.com", "WrongPass")
+
+            logged_in = mgr.sign_in("bishal@example.com", "StrongPass99")
+            self.assertEqual(logged_in["email"], "bishal@example.com")
+
+
+class TestBrowserWindowGUI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_browser_engine_private_tabs_and_hardening(self) -> None:
+        window = BrowserWindow(base_dir=PROJECT_ROOT)
+        try:
+            self.assertEqual(
+                window.profile.httpCacheType(),
+                QWebEngineProfile.HttpCacheType.DiskHttpCache,
+            )
+            self.assertEqual(window.profile.httpCacheMaximumSize(), 100 * 1024 * 1024)
+            self.assertEqual(
+                window.private_profile.persistentCookiesPolicy(),
+                QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies,
+            )
+
+            loop = QEventLoop()
+            QTimer.singleShot(1000, loop.quit)
+            loop.exec()
+
+            # Test private tab creation & navigation scheme blocking
+            priv_view = window.add_new_tab(QUrl(HOME_URL), switch_to=True, is_private=True)
+            self.assertTrue(priv_view.is_private)
+            page = priv_view.page()
+            self.assertFalse(
+                page.acceptNavigationRequest(
+                    QUrl("javascript:alert(1)"),
+                    QWebEnginePage.NavigationType.NavigationTypeLinkClicked,
+                    True,
+                )
+            )
+            self.assertFalse(
+                page.acceptNavigationRequest(
+                    QUrl("file:///etc/passwd"),
+                    QWebEnginePage.NavigationType.NavigationTypeLinkClicked,
+                    True,
+                )
+            )
+
+            # Test createWindow from Private tab stays Private
+            priv_popup = priv_view.createWindow(QWebEnginePage.WebWindowType.WebBrowserTab)
+            self.assertTrue(priv_popup.is_private)
+
+            # Test HTML load & toPlainText extraction
+            priv_popup.setHtml("<html><head><title>SecTest</title></head><body><h1>Secure View</h1></body></html>")
+            QTimer.singleShot(400, loop.quit)
+            loop.exec()
