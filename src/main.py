@@ -32,3 +32,31 @@ def load_stylesheet(app: QApplication, qss_path: Path) -> None:
 
 
 def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("Retro Browser")
+    app.setOrganizationName("LocalAI")
+    logo_path = PROJECT_ROOT / "assets" / "logo.png"
+    if logo_path.exists():
+        app.setWindowIcon(QIcon(str(logo_path)))
+    # Match web pages (e.g. Google) to our light retro theme instead of macOS dark gray
+    try:
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    except Exception:
+        pass
+
+    load_stylesheet(app, PROJECT_ROOT / "assets" / "style.qss")
+
+    window = BrowserWindow(base_dir=PROJECT_ROOT)
+
+    # Enforce startup passcode lock if the user opted into it
+    if window.db.privacy.lock_on_startup:
+        if not ensure_history_unlocked(window.db, window):
+            window.close()
+            return 0
+
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
